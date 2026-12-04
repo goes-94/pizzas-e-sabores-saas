@@ -12,32 +12,18 @@ import React, {
 import { resolverEmpresaDoCliente } from "@/app/lib/lojaAtiva";
 import {
   EMPRESA_PADRAO,
+  Pedido,
   salvarPedido as salvarPedidoFirestore,
   StatusPedido,
   TipoPagamento,
 } from "@/app/lib/pedidosFirestore";
 
-export type { StatusPedido, TipoPagamento };
+export type { Pedido, StatusPedido, TipoPagamento };
 
 export interface CartItem {
   nome: string;
   preco: number;
   quantidade: number;
-}
-
-export interface Pedido {
-  id?: string;
-  nome: string;
-  email: string;
-  numero: string;
-  endereco: string;
-  pedido: string;
-  valor: number;
-  status: StatusPedido;
-  pagamento: TipoPagamento;
-  empresaId?: string;
-  criadoEm?: string;
-  ocultadoNoPainel?: boolean;
 }
 
 export interface DadosClientePedido {
@@ -65,35 +51,63 @@ interface CartContextValue {
 
 const CartContext = createContext<CartContextValue | undefined>(undefined);
 
-const STORAGE_CARRINHO_KEY = "carrinho";
+const STORAGE_CARRINHO_PREFIX = "carrinho_";
 const WHATSAPP_NUMERO_PEDIDOS = "5541997029155";
 
-function lerCarrinhoStorage(): CartItem[] {
+function obterChaveCarrinho(empresaId?: string): string {
+  const emp =
+    (typeof window !== "undefined"
+      ? resolverEmpresaDoCliente(empresaId)
+      : empresaId?.trim()) || EMPRESA_PADRAO;
+  return `${STORAGE_CARRINHO_PREFIX}${emp}`;
+}
+
+function lerCarrinhoStorage(empresaId?: string): CartItem[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_CARRINHO_KEY);
-    return raw ? (JSON.parse(raw) as CartItem[]) : [];
+    const chave = obterChaveCarrinho(empresaId);
+    const raw = window.localStorage.getItem(chave);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+
+    return parsed
+      .map((item) => ({
+        nome: String(item?.nome ?? ""),
+        preco: Number(item?.preco) || 0,
+        quantidade: Math.max(1, Number(item?.quantidade) || 1),
+      }))
+      .filter((item) => item.nome.length > 0);
   } catch {
     return [];
   }
 }
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
+  const [empresaCarrinho, setEmpresaCarrinho] = useState<string>(EMPRESA_PADRAO);
   const [carrinho, setCarrinho] = useState<CartItem[]>([]);
   const [hidratado, setHidratado] = useState(false);
 
   useEffect(() => {
-    setCarrinho(lerCarrinhoStorage());
+    const emp = resolverEmpresaDoCliente() || EMPRESA_PADRAO;
+    setEmpresaCarrinho(emp);
+    setCarrinho(lerCarrinhoStorage(emp));
     setHidratado(true);
   }, []);
 
   useEffect(() => {
     if (!hidratado || typeof window === "undefined") return;
-    window.localStorage.setItem(STORAGE_CARRINHO_KEY, JSON.stringify(carrinho));
-  }, [carrinho, hidratado]);
+    try {
+      const chave = obterChaveCarrinho(empresaCarrinho);
+      window.localStorage.setItem(chave, JSON.stringify(carrinho));
+    } catch (err) {
+      console.error("[Carrinho] Erro ao salvar no localStorage:", err);
+    }
+  }, [carrinho, empresaCarrinho, hidratado]);
 
   const adicionarItem = useCallback(
     ({ nome, preco }: { nome: string; preco: number }) => {
+      const precoNum = Number(preco) || 0;
       setCarrinho((prev) => {
         const index = prev.findIndex((item) => item.nome === nome);
         if (index > -1) {
@@ -104,7 +118,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           };
           return atualizado;
         }
-        return [...prev, { nome, preco, quantidade: 1 }];
+        return [...prev, { nome, preco: precoNum, quantidade: 1 }];
       });
     },
     []
@@ -140,9 +154,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const limparCarrinho = useCallback(() => {
     setCarrinho([]);
     if (typeof window !== "undefined") {
-      window.localStorage.removeItem(STORAGE_CARRINHO_KEY);
+      try {
+        window.localStorage.removeItem(obterChaveCarrinho(empresaCarrinho));
+      } catch {
+        // ignora falha ao limpar storage
+      }
     }
-  }, []);
+  }, [empresaCarrinho]);
 
   const totalItens = useMemo(
     () => carrinho.reduce((acc, item) => acc + item.quantidade, 0),
@@ -166,7 +184,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const numero = dadosCliente.numero.trim();
       const endereco = dadosCliente.endereco.trim();
       const empresaDestino =
-        resolverEmpresaDoCliente(dadosCliente.empresaId) || EMPRESA_PADRAO;
+        resolverEmpresaDoCliente(dadosCliente.empresaId) ||
+        empresaCarrinho ||
+        EMPRESA_PADRAO;
 
       const pedidoTexto = carrinho
         .map(
@@ -247,7 +267,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         window.location.assign(`${baseDestino}${queryEmpresa}`);
       }
     },
-    [carrinho, limparCarrinho]
+    [carrinho, empresaCarrinho, limparCarrinho]
   );
 
   const value = useMemo(

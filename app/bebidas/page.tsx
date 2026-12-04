@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Store } from "lucide-react";
 import { doc, getDoc } from "firebase/firestore";
@@ -51,6 +51,15 @@ export default function BebidasPage() {
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaBebidas>(CONFIG_PADRAO);
   const [adicionadoId, setAdicionadoId] = useState<string | null>(null);
+  const timeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current !== null) {
+        window.clearTimeout(timeoutRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const empresaResolvida = resolverEmpresaDoCliente() || EMPRESA_PADRAO;
@@ -75,7 +84,10 @@ export default function BebidasPage() {
         }
 
         const data = snap.data() as Record<string, unknown>;
-        const rodape = (data.footer || data.rodape || {}) as Record<string, unknown>;
+        const rodape = (data.footer || data.rodape || {}) as Record<
+          string,
+          unknown
+        >;
 
         const whatsappExtraido = textoLimpo(
           rodape.whatsapp || data.whatsapp
@@ -105,7 +117,10 @@ export default function BebidasPage() {
             CONFIG_PADRAO.youtubeUrl,
         });
       } catch (err) {
-        console.error("Erro ao carregar configurações da empresa em Bebidas:", err);
+        console.error(
+          "Erro ao carregar configurações da empresa em Bebidas:",
+          err
+        );
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
         }
@@ -129,7 +144,12 @@ export default function BebidasPage() {
   function handleAdicionar(bebida: Bebida) {
     adicionarItem({ nome: bebida.nome, preco: bebida.preco });
     setAdicionadoId(bebida.id);
-    window.setTimeout(() => {
+
+    if (timeoutRef.current !== null) {
+      window.clearTimeout(timeoutRef.current);
+    }
+
+    timeoutRef.current = window.setTimeout(() => {
       setAdicionadoId((atual) => (atual === bebida.id ? null : atual));
     }, 1500);
   }
@@ -172,7 +192,7 @@ export default function BebidasPage() {
             </li>
             <li>
               <Link
-                href="/login"
+                href={anexarQueryEmpresa("/login", empresaAtiva)}
                 className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
               >
                 Painel
