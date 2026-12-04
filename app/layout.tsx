@@ -1,13 +1,8 @@
+import React, { Suspense } from "react";
 import type { Metadata } from "next";
 import { League_Gothic, Poppins } from "next/font/google";
 import "./globals.css";
 import { CartProvider } from "@/components/CartProvider";
-
-const poppins = Poppins({
-  subsets: ["latin"],
-  weight: ["400", "600", "700"],
-  variable: "--font-poppins",
-});
 
 const leagueGothic = League_Gothic({
   subsets: ["latin"],
@@ -15,24 +10,31 @@ const leagueGothic = League_Gothic({
   variable: "--font-league-gothic",
 });
 
+const poppins = Poppins({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-poppins",
+});
+
 export const metadata: Metadata = {
-  title: "Pizzas & Sabores | Cardápio da Casa",
-  description:
-    "Qualidade que a sua família merece. Pizzas artesanais, bebidas, carrinho e pedidos.",
+  title: "Pizzas & Sabores",
+  description: "Plataforma de delivery e gestão multi-tenant para pizzarias.",
 };
 
 export default function RootLayout({
   children,
-}: Readonly<{
+}: {
   children: React.ReactNode;
-}>) {
+}) {
   return (
     <html
       lang="pt-BR"
-      className={`${poppins.variable} ${leagueGothic.variable} scroll-smooth`}
+      className={`${leagueGothic.variable} ${poppins.variable}`}
     >
-      <body className="overflow-x-hidden font-sans text-[#2c2c2c] antialiased">
-        <CartProvider>{children}</CartProvider>
+      <body>
+        <Suspense fallback={null}>
+          <CartProvider>{children}</CartProvider>
+        </Suspense>
       </body>
     </html>
   );
