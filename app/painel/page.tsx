@@ -12,6 +12,7 @@ import {
   Check,
   ClipboardList,
   Copy,
+  CreditCard,
   LogOut,
   MapPin,
   RefreshCw,
@@ -48,7 +49,15 @@ interface ConfigMapaForm {
   imagemRegiao: string;
 }
 
+interface StatusAssinaturaUnidade {
+  ativa: boolean;
+  status: string;
+  valorMensal: number;
+}
+
 type AbaPainel = "pedidos" | "produtos" | "mapa";
+
+const PRICE_ID_ASSINATURA = "price_1Uk9aOACMcKS7wjSdAkpNb5T";
 
 const CONFIG_PADRAO: ConfigLojaPainel = {
   nomeLoja: "Pizzas & Sabores",
@@ -66,6 +75,12 @@ const MAPA_PADRAO: ConfigMapaForm = {
   endereco: "",
   mapaUrl: "",
   imagemRegiao: "",
+};
+
+const ASSINATURA_PADRAO: StatusAssinaturaUnidade = {
+  ativa: false,
+  status: "pendente",
+  valorMensal: 78,
 };
 
 const STATUS_OPCOES: StatusPedido[] = ["Pendente", "Entregue", "Cancelado"];
@@ -105,6 +120,15 @@ export default function PainelPage() {
   const [linkCopiado, setLinkCopiado] = useState(false);
   const [cicloSincronizacao, setCicloSincronizacao] = useState(0);
 
+  // Estado da assinatura Stripe da unidade logada
+  const [assinaturaUnidade, setAssinaturaUnidade] =
+    useState<StatusAssinaturaUnidade>(ASSINATURA_PADRAO);
+  const [iniciandoCheckout, setIniciandoCheckout] = useState(false);
+  const [avisoAssinatura, setAvisoAssinatura] = useState<{
+    tipo: "sucesso" | "alerta" | "erro";
+    texto: string;
+  } | null>(null);
+
   // Estado da localização / mapa da unidade logada
   const [mapaForm, setMapaForm] = useState<ConfigMapaForm>(MAPA_PADRAO);
   const [salvandoMapa, setSalvandoMapa] = useState(false);
@@ -115,8 +139,29 @@ export default function PainelPage() {
   } | null>(null);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const retornoAssinatura = params.get("assinatura");
+
+    if (retornoAssinatura === "sucesso") {
+      setAvisoAssinatura({
+        tipo: "sucesso",
+        texto:
+          "Pagamento enviado ao Stripe! O status da assinatura da unidade será atualizado em instantes.",
+      });
+    } else if (retornoAssinatura === "cancelada") {
+      setAvisoAssinatura({
+        tipo: "alerta",
+        texto:
+          "A assinatura de R$ 78,00/mês não foi concluída. Você pode tentar novamente quando quiser.",
+      });
+    }
+  }, []);
+
+  useEffect(() => {
     setConfigLoja(CONFIG_PADRAO);
     setMapaForm(MAPA_PADRAO);
+    setAssinaturaUnidade(ASSINATURA_PADRAO);
     setMensagemMapa(null);
 
     if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) {
@@ -133,6 +178,7 @@ export default function PainelPage() {
         if (!snap.exists()) {
           setConfigLoja(CONFIG_PADRAO);
           setMapaForm(MAPA_PADRAO);
+          setAssinaturaUnidade(ASSINATURA_PADRAO);
           return;
         }
 
@@ -142,6 +188,10 @@ export default function PainelPage() {
           unknown
         >;
         const mapaObj = (data.mapa || {}) as Record<string, unknown>;
+        const assinaturaObj = (data.assinatura || {}) as Record<
+          string,
+          unknown
+        >;
 
         const whatsappExtraido = textoLimpo(
           rodape.whatsapp || data.whatsapp
@@ -182,6 +232,14 @@ export default function PainelPage() {
             mapaObj.imagemRegiao || data.imagemRegiao || data.imagemMapa
           ),
         });
+
+        setAssinaturaUnidade({
+          ativa: Boolean(assinaturaObj.ativa),
+          status:
+            textoLimpo(assinaturaObj.status) ||
+            (assinaturaObj.ativa ? "active" : "pendente"),
+          valorMensal: Number(assinaturaObj.valorMensal) || 78,
+        });
       } catch (err) {
         console.error(
           "[Painel] Erro ao carregar configurações da empresa:",
@@ -190,6 +248,7 @@ export default function PainelPage() {
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
           setMapaForm(MAPA_PADRAO);
+          setAssinaturaUnidade(ASSINATURA_PADRAO);
         }
       }
     }
@@ -325,6 +384,57 @@ export default function PainelPage() {
     }
   }
 
+  async function handleAssinarUnidade() {
+    setAvisoAssinatura(null);
+
+    if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) {
+      setAvisoAssinatura({
+        tipo: "erro",
+        texto:
+          "Entre na conta de uma unidade específica para iniciar a assinatura de R$ 78,00/mês.",
+      });
+      return;
+    }
+
+    setIniciandoCheckout(true);
+    try {
+      const resposta = await fetch("/api/stripe/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          empresaId: empresaAtiva,
+          email: usuarioEmail,
+          priceId: PRICE_ID_ASSINATURA,
+        }),
+      });
+
+      const dados = (await resposta.json()) as {
+        url?: string;
+        error?: string;
+      };
+
+      if (resposta.ok && dados.url) {
+        window.location.href = dados.url;
+        return;
+      }
+
+      setAvisoAssinatura({
+        tipo: "erro",
+        texto:
+          dados.error ||
+          "Não foi possível abrir o checkout da assinatura. Verifique as chaves do Stripe na Vercel.",
+      });
+    } catch (err) {
+      console.error("[Painel] Erro ao iniciar assinatura no Stripe:", err);
+      setAvisoAssinatura({
+        tipo: "erro",
+        texto: "Falha de comunicação ao iniciar o checkout da assinatura.",
+      });
+    } finally {
+      setIniciandoCheckout(false);
+    }
+  }
+
   async function handleAlterarStatus(
     index: number,
     pedido: Pedido,
@@ -415,7 +525,7 @@ export default function PainelPage() {
       setMensagemMapa({
         tipo: "erro",
         texto:
-          "Falha ao enviar a imagem. Verifique se o Firebase Storage está habilitado no projeto.",
+          "Falha ao enviar a imagem. Você também pode informar um caminho em /img/... ou URL.",
       });
     } finally {
       setEnviandoImagem(false);
@@ -607,10 +717,35 @@ export default function PainelPage() {
                   {usuarioEmail}
                 </span>
               )}
+              <span
+                className={`rounded-full border px-3 py-1 font-bold ${
+                  assinaturaUnidade.ativa
+                    ? "border-green-700/30 bg-green-100 text-green-900"
+                    : "border-[#d4af37] bg-white/90 text-[#7c1d1d]"
+                }`}
+              >
+                Assinatura (R${" "}
+                {assinaturaUnidade.valorMensal.toFixed(2).replace(".", ",")}/mês):{" "}
+                {assinaturaUnidade.ativa ? "Ativa" : "Pendente"}
+              </span>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              disabled={iniciandoCheckout}
+              onClick={handleAssinarUnidade}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 border-[#d4af37] bg-[#b22222] px-4 py-2 text-xs font-bold uppercase text-white transition-colors hover:bg-[#8b1a1a] disabled:opacity-60"
+            >
+              <CreditCard className="h-4 w-4" />
+              {iniciandoCheckout
+                ? "Abrindo Stripe..."
+                : assinaturaUnidade.ativa
+                  ? "Assinatura Ativa (R$ 78/mês)"
+                  : "Assinar R$ 78/mês"}
+            </button>
+
             <button
               type="button"
               onClick={handleCopiarLinkLoja}
@@ -658,6 +793,21 @@ export default function PainelPage() {
             </button>
           </div>
         </div>
+
+        {avisoAssinatura && (
+          <div
+            role="status"
+            className={`mb-6 rounded-[20px] border px-5 py-3.5 text-sm font-semibold ${
+              avisoAssinatura.tipo === "sucesso"
+                ? "border-green-600/30 bg-green-50 text-green-800"
+                : avisoAssinatura.tipo === "alerta"
+                  ? "border-[#d4af37] bg-[#fff8e1] text-[#7c1d1d]"
+                  : "border-red-600/30 bg-red-50 text-red-800"
+            }`}
+          >
+            {avisoAssinatura.texto}
+          </div>
+        )}
 
         {/* Alternância entre Pedidos, Produtos e Localização */}
         <div className="mb-8 flex flex-wrap items-center justify-center gap-3 md:justify-start">
