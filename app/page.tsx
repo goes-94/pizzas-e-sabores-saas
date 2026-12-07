@@ -2,12 +2,16 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Store } from "lucide-react";
+import { MapPin, Store } from "lucide-react";
 import { doc, getDoc } from "firebase/firestore";
-import { PIZZAS } from "@/data/pizzas";
 import { db } from "./lib/firebase";
 import { EMPRESA_PADRAO } from "./lib/pedidosFirestore";
 import { resolverEmpresaDoCliente } from "./lib/lojaAtiva";
+import {
+  MapaPersonalizacoes,
+  ouvirPersonalizacoesEmpresa,
+  resolverPizzasParaEmpresa,
+} from "./lib/produtosFirestore";
 
 interface ConfigLojaVitrine {
   nomeLoja: string;
@@ -20,6 +24,13 @@ interface ConfigLojaVitrine {
   youtubeUrl: string;
 }
 
+interface ConfigMapaVitrine {
+  regiaoTitulo: string;
+  endereco: string;
+  mapaUrl: string;
+  imagemRegiao: string;
+}
+
 const CONFIG_PADRAO: ConfigLojaVitrine = {
   nomeLoja: "Pizzas & Sabores",
   slogan: "Qualidade que a sua família merece",
@@ -29,6 +40,13 @@ const CONFIG_PADRAO: ConfigLojaVitrine = {
   facebookUrl: "#",
   instagramUrl: "https://www.instagram.com/_tech.lion/",
   youtubeUrl: "#",
+};
+
+const MAPA_PADRAO: ConfigMapaVitrine = {
+  regiaoTitulo: "",
+  endereco: "",
+  mapaUrl: "",
+  imagemRegiao: "/img/mapa-regiao-padrao.jpg",
 };
 
 function anexarQueryEmpresa(href: string, empresaId: string): string {
@@ -45,9 +63,32 @@ function textoLimpo(valor: unknown): string {
   return typeof valor === "string" ? valor.trim() : "";
 }
 
+function montarGoogleMapsHref(params: {
+  mapaUrl: string;
+  endereco: string;
+  regiaoTitulo: string;
+  nomeLoja: string;
+}): string {
+  if (/^https?:\/\//i.test(params.mapaUrl)) {
+    return params.mapaUrl;
+  }
+
+  const termoBusca = [params.nomeLoja, params.endereco, params.regiaoTitulo]
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .join(" - ");
+
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    termoBusca || params.nomeLoja
+  )}`;
+}
+
 export default function HomePage() {
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaVitrine>(CONFIG_PADRAO);
+  const [configMapa, setConfigMapa] = useState<ConfigMapaVitrine>(MAPA_PADRAO);
+  const [mapaPersonalizacoes, setMapaPersonalizacoes] =
+    useState<MapaPersonalizacoes>({});
 
   useEffect(() => {
     const empresaResolvida = resolverEmpresaDoCliente() || EMPRESA_PADRAO;
@@ -55,12 +96,29 @@ export default function HomePage() {
 
     if (empresaResolvida === EMPRESA_PADRAO) {
       setConfigLoja(CONFIG_PADRAO);
+      setConfigMapa(MAPA_PADRAO);
+      setMapaPersonalizacoes({});
       return;
     }
 
     let ativo = true;
     // Reseta para o padrão antes de buscar os dados específicos da loja
     setConfigLoja(CONFIG_PADRAO);
+    setConfigMapa(MAPA_PADRAO);
+
+    const unsubscribeProdutos = ouvirPersonalizacoesEmpresa(
+      empresaResolvida,
+      (novoMapa) => {
+        if (ativo) {
+          setMapaPersonalizacoes(novoMapa);
+        }
+      },
+      () => {
+        if (ativo) {
+          setMapaPersonalizacoes({});
+        }
+      }
+    );
 
     async function carregarConfigEmpresa() {
       try {
@@ -69,11 +127,16 @@ export default function HomePage() {
 
         if (!snap.exists()) {
           setConfigLoja(CONFIG_PADRAO);
+          setConfigMapa(MAPA_PADRAO);
           return;
         }
 
         const data = snap.data() as Record<string, unknown>;
-        const rodape = (data.footer || data.rodape || {}) as Record<string, unknown>;
+        const rodape = (data.footer || data.rodape || {}) as Record<
+          string,
+          unknown
+        >;
+        const mapaObj = (data.mapa || {}) as Record<string, unknown>;
 
         const whatsappExtraido = textoLimpo(
           rodape.whatsapp || data.whatsapp
@@ -102,10 +165,25 @@ export default function HomePage() {
             textoLimpo(rodape.youtubeUrl || data.youtubeUrl) ||
             CONFIG_PADRAO.youtubeUrl,
         });
+
+        setConfigMapa({
+          regiaoTitulo: textoLimpo(
+            mapaObj.regiaoTitulo || data.regiaoTitulo || data.bairro
+          ),
+          endereco: textoLimpo(mapaObj.endereco || data.endereco),
+          mapaUrl: textoLimpo(
+            mapaObj.mapaUrl || data.mapaUrl || data.linkMapa
+          ),
+          imagemRegiao:
+            textoLimpo(
+              mapaObj.imagemRegiao || data.imagemRegiao || data.imagemMapa
+            ) || MAPA_PADRAO.imagemRegiao,
+        });
       } catch (err) {
         console.error("Erro ao carregar configurações da empresa:", err);
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
+          setConfigMapa(MAPA_PADRAO);
         }
       }
     }
@@ -114,8 +192,14 @@ export default function HomePage() {
 
     return () => {
       ativo = false;
+      unsubscribeProdutos();
     };
   }, []);
+
+  const pizzasExibidas = resolverPizzasParaEmpresa(
+    empresaAtiva,
+    mapaPersonalizacoes
+  );
 
   const queryEmpresa =
     empresaAtiva && empresaAtiva !== EMPRESA_PADRAO
@@ -124,9 +208,21 @@ export default function HomePage() {
 
   const whatsappHref = `https://wa.me/${configLoja.whatsapp}`;
 
+  const googleMapsHref = montarGoogleMapsHref({
+    mapaUrl: configMapa.mapaUrl,
+    endereco: configMapa.endereco,
+    regiaoTitulo: configMapa.regiaoTitulo,
+    nomeLoja: configLoja.nomeLoja,
+  });
+
+  const descricaoLocal =
+    configMapa.endereco ||
+    configMapa.regiaoTitulo ||
+    `Unidade ${configLoja.nomeLoja}`;
+
   return (
     <div
-      className="min-h-screen bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
+      className="min-h-screen overflow-x-hidden bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
       style={{ backgroundImage: "url('/img/fundo-bokeh-claro.jpg')" }}
     >
       {/* Header */}
@@ -138,12 +234,12 @@ export default function HomePage() {
         <nav>
           <ul className="m-0 flex list-none flex-wrap items-center justify-center gap-6 p-0 md:gap-[30px]">
             <li>
-              <Link
-                href={`/mapa${queryEmpresa}`}
+              <a
+                href="#guia-mapa"
                 className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
               >
                 Mapa
-              </Link>
+              </a>
             </li>
             <li>
               <Link
@@ -163,7 +259,7 @@ export default function HomePage() {
             </li>
             <li>
               <Link
-                href="/login"
+                href={anexarQueryEmpresa("/login", empresaAtiva)}
                 className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
               >
                 Painel
@@ -182,14 +278,14 @@ export default function HomePage() {
         className="group fixed bottom-5 right-5 z-[9999]"
       >
         <img
-          src="/img/Ícone WhatsApp.png"
+          src="/img/icone-whatsapp.png"
           alt="WhatsApp"
           className="h-auto w-[55px] rounded-full shadow-[0_4px_12px_rgba(0,0,0,0.25)] transition-transform duration-300 group-hover:scale-110"
         />
       </a>
 
       {/* Vitrine */}
-      <section className="px-6 pb-20 pt-20 text-center md:px-10 md:pt-[140px]">
+      <section className="px-6 pb-16 pt-16 text-center md:px-10 md:pt-[120px]">
         <div className="mx-auto max-w-[1200px]">
           <h1 className="mb-4 font-display text-4xl uppercase tracking-[3px] text-[#b22222] md:text-5xl">
             CARDÁPIO DA CASA
@@ -209,7 +305,7 @@ export default function HomePage() {
           )}
 
           <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] justify-center gap-12">
-            {PIZZAS.map((pizza) => (
+            {pizzasExibidas.map((pizza) => (
               <article
                 key={pizza.id}
                 className="group flex flex-col justify-between overflow-hidden rounded-t-[50px] rounded-b-[25px] bg-white shadow-[inset_0_0_0_4px_#d4af37,0_6px_15px_rgba(0,0,0,0.2)] transition-all duration-400 hover:-translate-y-3 hover:shadow-[inset_0_0_0_4px_#d4af37,0_18px_40px_rgba(0,0,0,0.2)]"
@@ -256,8 +352,56 @@ export default function HomePage() {
         </div>
       </section>
 
+      {/* Guia do Mapa — Figura Central da Região com Link Direto para o Google Maps */}
+      <section
+        id="guia-mapa"
+        aria-labelledby="titulo-guia-mapa"
+        className="mx-auto max-w-[1200px] px-6 py-12 text-center md:px-10"
+      >
+        <h2
+          id="titulo-guia-mapa"
+          className="mb-2 font-display text-4xl uppercase tracking-[2px] text-[#b22222] md:text-[2.8rem]"
+        >
+          ONDE ESTAMOS — {configLoja.nomeLoja}
+        </h2>
+
+        {configMapa.regiaoTitulo && (
+          <p className="mb-5 text-sm font-bold uppercase tracking-wider text-[#7c1d1d]">
+            Região: {configMapa.regiaoTitulo}
+          </p>
+        )}
+
+        <a
+          href={googleMapsHref}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Abrir localização de ${configLoja.nomeLoja} (${descricaoLocal}) no Google Maps`}
+          className="group mx-auto block max-w-[760px] overflow-hidden rounded-[35px] border-4 border-[#d4af37] bg-white/95 p-3.5 shadow-[0_10px_25px_rgba(0,0,0,0.18)] transition-all duration-300 hover:-translate-y-1.5 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#d4af37]"
+        >
+          <div className="relative h-[260px] w-full overflow-hidden rounded-[26px] sm:h-[320px]">
+            <img
+              src={configMapa.imagemRegiao || MAPA_PADRAO.imagemRegiao}
+              alt={`Imagem da região da unidade ${configLoja.nomeLoja} — ${descricaoLocal}`}
+              className="h-full w-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+
+            <div className="absolute inset-x-0 bottom-0 flex flex-col items-center px-4 pb-5 text-center text-white">
+              <span className="inline-flex items-center gap-2 rounded-full border-2 border-[#d4af37] bg-[#c1272d] px-5 py-2 text-xs font-bold uppercase tracking-wider text-white shadow-md transition-colors group-hover:bg-[#8b1a1a] sm:text-sm">
+                <MapPin className="h-4 w-4 text-[#ffd75e]" />
+                Abrir Localização no Google Maps
+              </span>
+
+              <p className="mt-2.5 max-w-[600px] break-words text-sm font-semibold text-[#fff8e1] drop-shadow sm:text-base">
+                {descricaoLocal}
+              </p>
+            </div>
+          </div>
+        </a>
+      </section>
+
       {/* Footer */}
-      <footer className="mt-[60px] px-5 py-10 text-black">
+      <footer className="mt-[40px] px-5 py-10 text-black">
         <div className="mx-auto flex w-full max-w-[1200px] flex-col flex-wrap items-center justify-between gap-10 text-center md:flex-row md:items-start md:text-left">
           <div className="min-w-[250px] flex-1">
             <h3 className="mb-3.5 text-lg font-bold uppercase text-[#600909]">

@@ -4,11 +4,16 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Store } from "lucide-react";
 import { doc, getDoc } from "firebase/firestore";
-import { BEBIDAS, Bebida } from "@/data/bebidas";
+import { Bebida } from "@/data/bebidas";
 import { useCart } from "@/components/CartProvider";
 import { db } from "../lib/firebase";
 import { EMPRESA_PADRAO } from "../lib/pedidosFirestore";
 import { resolverEmpresaDoCliente } from "../lib/lojaAtiva";
+import {
+  MapaPersonalizacoes,
+  ouvirPersonalizacoesEmpresa,
+  resolverBebidasParaEmpresa,
+} from "../lib/produtosFirestore";
 
 interface ConfigLojaBebidas {
   nomeLoja: string;
@@ -50,6 +55,8 @@ export default function BebidasPage() {
   const { adicionarItem, totalItens } = useCart();
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaBebidas>(CONFIG_PADRAO);
+  const [mapaPersonalizacoes, setMapaPersonalizacoes] =
+    useState<MapaPersonalizacoes>({});
   const [adicionadoId, setAdicionadoId] = useState<string | null>(null);
   const timeoutRef = useRef<number | null>(null);
 
@@ -67,11 +74,26 @@ export default function BebidasPage() {
 
     if (empresaResolvida === EMPRESA_PADRAO) {
       setConfigLoja(CONFIG_PADRAO);
+      setMapaPersonalizacoes({});
       return;
     }
 
     let ativo = true;
     setConfigLoja(CONFIG_PADRAO);
+
+    const unsubscribeProdutos = ouvirPersonalizacoesEmpresa(
+      empresaResolvida,
+      (novoMapa) => {
+        if (ativo) {
+          setMapaPersonalizacoes(novoMapa);
+        }
+      },
+      () => {
+        if (ativo) {
+          setMapaPersonalizacoes({});
+        }
+      }
+    );
 
     async function carregarConfigEmpresa() {
       try {
@@ -131,8 +153,14 @@ export default function BebidasPage() {
 
     return () => {
       ativo = false;
+      unsubscribeProdutos();
     };
   }, []);
+
+  const bebidasExibidas = resolverBebidasParaEmpresa(
+    empresaAtiva,
+    mapaPersonalizacoes
+  );
 
   const queryEmpresa =
     empresaAtiva && empresaAtiva !== EMPRESA_PADRAO
@@ -236,7 +264,7 @@ export default function BebidasPage() {
           )}
 
           <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] justify-center gap-12">
-            {BEBIDAS.map((bebida) => {
+            {bebidasExibidas.map((bebida) => {
               const foiAdicionado = adicionadoId === bebida.id;
 
               return (

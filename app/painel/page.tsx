@@ -4,15 +4,20 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc } from "firebase/firestore";
+import { getDownloadURL, getStorage, ref, uploadBytes } from "firebase/storage";
 import {
   BarChart3,
   Building2,
   Check,
+  ClipboardList,
   Copy,
   LogOut,
+  MapPin,
   RefreshCw,
+  UtensilsCrossed,
 } from "lucide-react";
+import EditorProdutosLoja from "@/components/EditorProdutosLoja";
 import { auth, db } from "../lib/firebase";
 import { sairUsuarioAuth } from "../lib/authFirestore";
 import { gerarLinkCompraEmpresa } from "../lib/lojaAtiva";
@@ -36,6 +41,15 @@ interface ConfigLojaPainel {
   youtubeUrl: string;
 }
 
+interface ConfigMapaForm {
+  regiaoTitulo: string;
+  endereco: string;
+  mapaUrl: string;
+  imagemRegiao: string;
+}
+
+type AbaPainel = "pedidos" | "produtos" | "mapa";
+
 const CONFIG_PADRAO: ConfigLojaPainel = {
   nomeLoja: "Pizzas & Sabores",
   slogan: "Qualidade que a sua família merece",
@@ -45,6 +59,13 @@ const CONFIG_PADRAO: ConfigLojaPainel = {
   facebookUrl: "#",
   instagramUrl: "https://www.instagram.com/_tech.lion/",
   youtubeUrl: "#",
+};
+
+const MAPA_PADRAO: ConfigMapaForm = {
+  regiaoTitulo: "",
+  endereco: "",
+  mapaUrl: "",
+  imagemRegiao: "",
 };
 
 const STATUS_OPCOES: StatusPedido[] = ["Pendente", "Entregue", "Cancelado"];
@@ -74,6 +95,7 @@ export default function PainelPage() {
   const router = useRouter();
   const { totalItens } = useCart();
 
+  const [abaAtiva, setAbaAtiva] = useState<AbaPainel>("pedidos");
   const [autorizado, setAutorizado] = useState(false);
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaPainel>(CONFIG_PADRAO);
@@ -83,14 +105,25 @@ export default function PainelPage() {
   const [linkCopiado, setLinkCopiado] = useState(false);
   const [cicloSincronizacao, setCicloSincronizacao] = useState(0);
 
+  // Estado da localização / mapa da unidade logada
+  const [mapaForm, setMapaForm] = useState<ConfigMapaForm>(MAPA_PADRAO);
+  const [salvandoMapa, setSalvandoMapa] = useState(false);
+  const [enviandoImagem, setEnviandoImagem] = useState(false);
+  const [mensagemMapa, setMensagemMapa] = useState<{
+    tipo: "sucesso" | "erro";
+    texto: string;
+  } | null>(null);
+
   useEffect(() => {
+    setConfigLoja(CONFIG_PADRAO);
+    setMapaForm(MAPA_PADRAO);
+    setMensagemMapa(null);
+
     if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) {
-      setConfigLoja(CONFIG_PADRAO);
       return;
     }
 
     let ativo = true;
-    setConfigLoja(CONFIG_PADRAO);
 
     async function carregarConfigEmpresa() {
       try {
@@ -99,6 +132,7 @@ export default function PainelPage() {
 
         if (!snap.exists()) {
           setConfigLoja(CONFIG_PADRAO);
+          setMapaForm(MAPA_PADRAO);
           return;
         }
 
@@ -107,6 +141,7 @@ export default function PainelPage() {
           string,
           unknown
         >;
+        const mapaObj = (data.mapa || {}) as Record<string, unknown>;
 
         const whatsappExtraido = textoLimpo(
           rodape.whatsapp || data.whatsapp
@@ -134,6 +169,19 @@ export default function PainelPage() {
             textoLimpo(rodape.youtubeUrl || data.youtubeUrl) ||
             CONFIG_PADRAO.youtubeUrl,
         });
+
+        setMapaForm({
+          regiaoTitulo: textoLimpo(
+            mapaObj.regiaoTitulo || data.regiaoTitulo || data.bairro
+          ),
+          endereco: textoLimpo(mapaObj.endereco || data.endereco),
+          mapaUrl: textoLimpo(
+            mapaObj.mapaUrl || data.mapaUrl || data.linkMapa
+          ),
+          imagemRegiao: textoLimpo(
+            mapaObj.imagemRegiao || data.imagemRegiao || data.imagemMapa
+          ),
+        });
       } catch (err) {
         console.error(
           "[Painel] Erro ao carregar configurações da empresa:",
@@ -141,6 +189,7 @@ export default function PainelPage() {
         );
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
+          setMapaForm(MAPA_PADRAO);
         }
       }
     }
@@ -220,7 +269,9 @@ export default function PainelPage() {
           if (snapUsuario.exists()) {
             const dadosUsuario = snapUsuario.data() as Record<string, unknown>;
             const empresaPerfil = textoLimpo(
-              dadosUsuario.empresaId || dadosUsuario.empresa || dadosUsuario.lojaId
+              dadosUsuario.empresaId ||
+                dadosUsuario.empresa ||
+                dadosUsuario.lojaId
             );
             if (empresaPerfil) {
               empresaDoUsuario = empresaPerfil;
@@ -300,6 +351,134 @@ export default function PainelPage() {
       console.error("[Painel] Erro ao atualizar status do pedido:", err);
     } finally {
       setAtualizandoKey(null);
+    }
+  }
+
+  async function handleSelecionarArquivoRegiao(
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const arquivo = e.target.files?.[0];
+    if (!arquivo) return;
+
+    setMensagemMapa(null);
+
+    if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) {
+      setMensagemMapa({
+        tipo: "erro",
+        texto:
+          "Entre na conta de uma unidade específica antes de enviar a imagem.",
+      });
+      e.target.value = "";
+      return;
+    }
+
+    if (!arquivo.type.startsWith("image/")) {
+      setMensagemMapa({
+        tipo: "erro",
+        texto: "Selecione um arquivo de imagem válido (JPG, PNG, WEBP).",
+      });
+      e.target.value = "";
+      return;
+    }
+
+    if (arquivo.size > 3 * 1024 * 1024) {
+      setMensagemMapa({
+        tipo: "erro",
+        texto: "Escolha uma imagem de até 3 MB.",
+      });
+      e.target.value = "";
+      return;
+    }
+
+    setEnviandoImagem(true);
+    try {
+      const storage = getStorage(db.app);
+      const extensao = arquivo.name.split(".").pop()?.toLowerCase() || "jpg";
+      const caminhoStorage = `empresas/${empresaAtiva}/mapa/regiao.${extensao}`;
+      const storageRef = ref(storage, caminhoStorage);
+
+      await uploadBytes(storageRef, arquivo);
+      const urlPublica = await getDownloadURL(storageRef);
+
+      setMapaForm((prev) => ({
+        ...prev,
+        imagemRegiao: urlPublica,
+      }));
+
+      setMensagemMapa({
+        tipo: "sucesso",
+        texto:
+          "Imagem enviada ao Storage! Clique em 'Salvar Localização' para gravar na unidade.",
+      });
+    } catch (err) {
+      console.error("[Painel] Erro ao enviar imagem da região:", err);
+      setMensagemMapa({
+        tipo: "erro",
+        texto:
+          "Falha ao enviar a imagem. Verifique se o Firebase Storage está habilitado no projeto.",
+      });
+    } finally {
+      setEnviandoImagem(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleSalvarMapa(e: React.FormEvent) {
+    e.preventDefault();
+    setMensagemMapa(null);
+
+    if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) {
+      setMensagemMapa({
+        tipo: "erro",
+        texto:
+          "Entre com a conta de uma unidade específica para salvar a localização no Firestore.",
+      });
+      return;
+    }
+
+    setSalvandoMapa(true);
+    try {
+      const regiaoTituloLimpo = textoLimpo(mapaForm.regiaoTitulo);
+      const enderecoLimpo = textoLimpo(mapaForm.endereco);
+      const mapaUrlLimpo = textoLimpo(mapaForm.mapaUrl);
+      const imagemRegiaoLimpo = textoLimpo(mapaForm.imagemRegiao);
+
+      await setDoc(
+        doc(db, "empresas", empresaAtiva),
+        {
+          mapa: {
+            regiaoTitulo: regiaoTituloLimpo,
+            endereco: enderecoLimpo,
+            mapaUrl: mapaUrlLimpo,
+            imagemRegiao: imagemRegiaoLimpo,
+          },
+          regiaoTitulo: regiaoTituloLimpo,
+          endereco: enderecoLimpo,
+          mapaUrl: mapaUrlLimpo,
+          imagemRegiao: imagemRegiaoLimpo,
+        },
+        { merge: true }
+      );
+
+      setMapaForm({
+        regiaoTitulo: regiaoTituloLimpo,
+        endereco: enderecoLimpo,
+        mapaUrl: mapaUrlLimpo,
+        imagemRegiao: imagemRegiaoLimpo,
+      });
+
+      setMensagemMapa({
+        tipo: "sucesso",
+        texto: `Localização da unidade (${empresaAtiva}) salva com sucesso!`,
+      });
+    } catch (err) {
+      console.error("[Painel] Erro ao salvar localização no Firestore:", err);
+      setMensagemMapa({
+        tipo: "erro",
+        texto: "Não foi possível salvar a localização. Tente novamente.",
+      });
+    } finally {
+      setSalvandoMapa(false);
     }
   }
 
@@ -411,7 +590,11 @@ export default function PainelPage() {
         <div className="mb-8 flex flex-col items-center justify-between gap-4 md:flex-row">
           <div>
             <h1 className="text-center font-display text-4xl uppercase tracking-[3px] text-[#b22222] md:text-left md:text-5xl">
-              PAINEL DE PEDIDOS
+              {abaAtiva === "pedidos"
+                ? "PAINEL DE PEDIDOS"
+                : abaAtiva === "produtos"
+                  ? "GERENCIAR PRODUTOS"
+                  : "LOCALIZAÇÃO E MAPA"}
             </h1>
 
             <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs md:justify-start">
@@ -454,14 +637,16 @@ export default function PainelPage() {
               Dashboard
             </Link>
 
-            <button
-              type="button"
-              onClick={handleAtualizar}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 border-[#d4af37] bg-white px-4 py-2 text-xs font-bold uppercase text-[#b22222] transition-colors hover:bg-[#fff8e1]"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Atualizar
-            </button>
+            {abaAtiva === "pedidos" && (
+              <button
+                type="button"
+                onClick={handleAtualizar}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 border-[#d4af37] bg-white px-4 py-2 text-xs font-bold uppercase text-[#b22222] transition-colors hover:bg-[#fff8e1]"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Atualizar
+              </button>
+            )}
 
             <button
               type="button"
@@ -474,121 +659,338 @@ export default function PainelPage() {
           </div>
         </div>
 
-        <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-2">
-          <div className="rounded-[30px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)]">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#666666]">
-              Total de Pedidos ({empresaAtiva})
-            </p>
-            <p className="mt-1 font-display text-4xl text-[#b22222]">
-              {pedidos.length}
-            </p>
-          </div>
+        {/* Alternância entre Pedidos, Produtos e Localização */}
+        <div className="mb-8 flex flex-wrap items-center justify-center gap-3 md:justify-start">
+          <button
+            type="button"
+            onClick={() => setAbaAtiva("pedidos")}
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition-all ${
+              abaAtiva === "pedidos"
+                ? "border-[#d4af37] bg-[#b22222] text-white shadow-[0_6px_15px_rgba(0,0,0,0.2)]"
+                : "border-[#d4af37] bg-white text-[#b22222] hover:bg-[#fff8e1]"
+            }`}
+          >
+            <ClipboardList className="h-4 w-4" />
+            Pedidos ({pedidos.length})
+          </button>
 
-          <div className="rounded-[30px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)]">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#666666]">
-              Faturamento (excl. Cancelados)
-            </p>
-            <p className="mt-1 font-display text-4xl text-[#b22222]">
-              R$ {faturamentoTotal.toFixed(2)}
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={() => setAbaAtiva("produtos")}
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition-all ${
+              abaAtiva === "produtos"
+                ? "border-[#d4af37] bg-[#b22222] text-white shadow-[0_6px_15px_rgba(0,0,0,0.2)]"
+                : "border-[#d4af37] bg-white text-[#b22222] hover:bg-[#fff8e1]"
+            }`}
+          >
+            <UtensilsCrossed className="h-4 w-4" />
+            Editar Produtos
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAbaAtiva("mapa")}
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition-all ${
+              abaAtiva === "mapa"
+                ? "border-[#d4af37] bg-[#b22222] text-white shadow-[0_6px_15px_rgba(0,0,0,0.2)]"
+                : "border-[#d4af37] bg-white text-[#b22222] hover:bg-[#fff8e1]"
+            }`}
+          >
+            <MapPin className="h-4 w-4" />
+            Localização / Mapa
+          </button>
         </div>
 
-        <section className="rounded-[35px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)]">
-          {pedidos.length === 0 ? (
-            <div className="py-10 text-center">
-              <h2 className="font-display text-3xl uppercase text-[#b22222]">
-                Nenhum pedido registrado para {empresaAtiva}
-              </h2>
-              <p className="mt-2 text-sm text-[#555555]">
-                Assim que novos pedidos forem finalizados para esta empresa,
-                eles aparecerão aqui.
-              </p>
+        {abaAtiva === "pedidos" ? (
+          <>
+            <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <div className="rounded-[30px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#666666]">
+                  Total de Pedidos ({empresaAtiva})
+                </p>
+                <p className="mt-1 font-display text-4xl text-[#b22222]">
+                  {pedidos.length}
+                </p>
+              </div>
+
+              <div className="rounded-[30px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#666666]">
+                  Faturamento (excl. Cancelados)
+                </p>
+                <p className="mt-1 font-display text-4xl text-[#b22222]">
+                  R$ {faturamentoTotal.toFixed(2)}
+                </p>
+              </div>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b-2 border-[#d4af37] font-display text-xl uppercase tracking-wide text-[#b22222]">
-                    <th className="px-3 py-3">Cliente</th>
-                    <th className="px-3 py-3">Contato / Endereço</th>
-                    <th className="px-3 py-3">Pedido</th>
-                    <th className="px-3 py-3">Pagamento</th>
-                    <th className="px-3 py-3">Valor</th>
-                    <th className="px-3 py-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#f0e6c8]">
-                  {pedidos.map((pedido, index) => {
-                    const key = chavePedido(pedido, index);
-                    return (
-                      <tr key={key} className="align-top hover:bg-[#fffdf7]">
-                        <td className="px-3 py-4">
-                          <div className="font-bold text-[#2c2c2c]">
-                            {pedido.nome}
-                          </div>
-                          {pedido.email && (
-                            <div className="text-xs text-[#666666]">
-                              {pedido.email}
-                            </div>
-                          )}
-                        </td>
 
-                        <td className="px-3 py-4 text-xs text-[#444444]">
-                          <div className="font-semibold">{pedido.numero}</div>
-                          <div className="mt-0.5 max-w-[220px] whitespace-pre-line">
-                            {pedido.endereco}
-                          </div>
-                        </td>
-
-                        <td className="px-3 py-4 text-xs text-[#2c2c2c]">
-                          <pre className="whitespace-pre-wrap font-sans leading-relaxed">
-                            {pedido.pedido}
-                          </pre>
-                        </td>
-
-                        <td className="px-3 py-4 font-semibold text-[#555555]">
-                          {pedido.pagamento}
-                        </td>
-
-                        <td className="px-3 py-4 font-bold text-[#b22222]">
-                          R$ {(Number(pedido.valor) || 0).toFixed(2)}
-                        </td>
-
-                        <td className="px-3 py-4">
-                          <select
-                            aria-label={`Status do pedido de ${pedido.nome}`}
-                            value={pedido.status}
-                            disabled={atualizandoKey === key}
-                            onChange={(e) =>
-                              handleAlterarStatus(
-                                index,
-                                pedido,
-                                e.target.value as StatusPedido
-                              )
-                            }
-                            style={obterEstiloStatus(pedido.status)}
-                            className="cursor-pointer rounded-[12px] border-2 border-[#2c2c2c]/20 px-3 py-1.5 text-xs font-bold outline-none disabled:opacity-60"
-                          >
-                            {STATUS_OPCOES.map((statusOpcao) => (
-                              <option
-                                key={statusOpcao}
-                                value={statusOpcao}
-                                className="bg-white text-black"
-                              >
-                                {statusOpcao}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
+            <section className="rounded-[35px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)]">
+              {pedidos.length === 0 ? (
+                <div className="py-10 text-center">
+                  <h2 className="font-display text-3xl uppercase text-[#b22222]">
+                    Nenhum pedido registrado para {empresaAtiva}
+                  </h2>
+                  <p className="mt-2 text-sm text-[#555555]">
+                    Assim que novos pedidos forem finalizados para esta empresa,
+                    eles aparecerão aqui.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b-2 border-[#d4af37] font-display text-xl uppercase tracking-wide text-[#b22222]">
+                        <th className="px-3 py-3">Cliente</th>
+                        <th className="px-3 py-3">Contato / Endereço</th>
+                        <th className="px-3 py-3">Pedido</th>
+                        <th className="px-3 py-3">Pagamento</th>
+                        <th className="px-3 py-3">Valor</th>
+                        <th className="px-3 py-3">Status</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+                    </thead>
+                    <tbody className="divide-y divide-[#f0e6c8]">
+                      {pedidos.map((pedido, index) => {
+                        const key = chavePedido(pedido, index);
+                        return (
+                          <tr
+                            key={key}
+                            className="align-top hover:bg-[#fffdf7]"
+                          >
+                            <td className="px-3 py-4">
+                              <div className="font-bold text-[#2c2c2c]">
+                                {pedido.nome}
+                              </div>
+                              {pedido.email && (
+                                <div className="text-xs text-[#666666]">
+                                  {pedido.email}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="px-3 py-4 text-xs text-[#444444]">
+                              <div className="font-semibold">
+                                {pedido.numero}
+                              </div>
+                              <div className="mt-0.5 max-w-[220px] whitespace-pre-line">
+                                {pedido.endereco}
+                              </div>
+                            </td>
+
+                            <td className="px-3 py-4 text-xs text-[#2c2c2c]">
+                              <pre className="whitespace-pre-wrap font-sans leading-relaxed">
+                                {pedido.pedido}
+                              </pre>
+                            </td>
+
+                            <td className="px-3 py-4 font-semibold text-[#555555]">
+                              {pedido.pagamento}
+                            </td>
+
+                            <td className="px-3 py-4 font-bold text-[#b22222]">
+                              R$ {(Number(pedido.valor) || 0).toFixed(2)}
+                            </td>
+
+                            <td className="px-3 py-4">
+                              <select
+                                aria-label={`Status do pedido de ${pedido.nome}`}
+                                value={pedido.status}
+                                disabled={atualizandoKey === key}
+                                onChange={(e) =>
+                                  handleAlterarStatus(
+                                    index,
+                                    pedido,
+                                    e.target.value as StatusPedido
+                                  )
+                                }
+                                style={obterEstiloStatus(pedido.status)}
+                                className="cursor-pointer rounded-[12px] border-2 border-[#2c2c2c]/20 px-3 py-1.5 text-xs font-bold outline-none disabled:opacity-60"
+                              >
+                                {STATUS_OPCOES.map((statusOpcao) => (
+                                  <option
+                                    key={statusOpcao}
+                                    value={statusOpcao}
+                                    className="bg-white text-black"
+                                  >
+                                    {statusOpcao}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </>
+        ) : abaAtiva === "produtos" ? (
+          <EditorProdutosLoja empresaId={empresaAtiva} />
+        ) : (
+          <section className="rounded-[35px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)] md:p-8">
+            <h2 className="mb-2 font-display text-3xl uppercase text-[#b22222]">
+              Configurar Localização — {configLoja.nomeLoja}
+            </h2>
+            <p className="mb-6 text-sm text-[#555555]">
+              Esses dados definem a imagem central da região e o link do Google
+              Maps na página principal da unidade <strong>{empresaAtiva}</strong>.
+            </p>
+
+            <form onSubmit={handleSalvarMapa} className="space-y-5">
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="regiaoTitulo"
+                    className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#555555]"
+                  >
+                    Bairro / Região (opcional)
+                  </label>
+                  <input
+                    id="regiaoTitulo"
+                    type="text"
+                    value={mapaForm.regiaoTitulo}
+                    onChange={(e) =>
+                      setMapaForm((prev) => ({
+                        ...prev,
+                        regiaoTitulo: e.target.value,
+                      }))
+                    }
+                    placeholder="Ex.: Centro / Aventureiro"
+                    className="w-full rounded-[14px] border-2 border-[#d4af37]/70 bg-[#fffdf7] px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="imagemRegiao"
+                    className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#555555]"
+                  >
+                    Imagem da Região (URL ou /img/...)
+                  </label>
+                  <input
+                    id="imagemRegiao"
+                    type="text"
+                    value={mapaForm.imagemRegiao}
+                    onChange={(e) =>
+                      setMapaForm((prev) => ({
+                        ...prev,
+                        imagemRegiao: e.target.value,
+                      }))
+                    }
+                    placeholder="Ex.: /img/regiao-unidade.jpg"
+                    className="w-full rounded-[14px] border-2 border-[#d4af37]/70 bg-[#fffdf7] px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
+                  />
+
+                  <div className="mt-2">
+                    <label
+                      htmlFor="arquivoRegiao"
+                      className="mb-1 block text-xs font-semibold text-[#555555]"
+                    >
+                      Ou enviar imagem do computador (Firebase Storage):
+                    </label>
+                    <input
+                      id="arquivoRegiao"
+                      type="file"
+                      accept="image/*"
+                      disabled={enviandoImagem}
+                      onChange={handleSelecionarArquivoRegiao}
+                      className="block w-full text-xs text-[#444444] file:mr-3 file:cursor-pointer file:rounded-full file:border file:border-[#d4af37] file:bg-[#fff8e1] file:px-4 file:py-1.5 file:text-xs file:font-bold file:text-[#7c1d1d] hover:file:bg-[#ffefc2] disabled:opacity-60"
+                    />
+                    {enviandoImagem && (
+                      <p className="mt-1 text-xs font-semibold text-[#b22222]">
+                        Enviando imagem ao Storage...
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {mapaForm.imagemRegiao && (
+                <div>
+                  <p className="mb-1.5 text-xs font-bold uppercase tracking-wider text-[#555555]">
+                    Pré-visualização da Imagem da Região
+                  </p>
+                  <img
+                    src={mapaForm.imagemRegiao}
+                    alt={`Pré-visualização da região de ${configLoja.nomeLoja}`}
+                    className="h-44 w-full max-w-md rounded-[18px] border-2 border-[#d4af37] object-cover"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="enderecoUnidade"
+                  className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#555555]"
+                >
+                  Endereço Completo da Unidade
+                </label>
+                <input
+                  id="enderecoUnidade"
+                  type="text"
+                  value={mapaForm.endereco}
+                  onChange={(e) =>
+                    setMapaForm((prev) => ({
+                      ...prev,
+                      endereco: e.target.value,
+                    }))
+                  }
+                  placeholder="Ex.: Rua XV de Novembro, 123 - Centro, Joinville - SC"
+                  className="w-full rounded-[14px] border-2 border-[#d4af37]/70 bg-[#fffdf7] px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="mapaUrlUnidade"
+                  className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#555555]"
+                >
+                  Link Direto do Google Maps (opcional)
+                </label>
+                <input
+                  id="mapaUrlUnidade"
+                  type="url"
+                  value={mapaForm.mapaUrl}
+                  onChange={(e) =>
+                    setMapaForm((prev) => ({
+                      ...prev,
+                      mapaUrl: e.target.value,
+                    }))
+                  }
+                  placeholder="https://maps.app.goo.gl/... ou https://www.google.com/maps/..."
+                  className="w-full rounded-[14px] border-2 border-[#d4af37]/70 bg-[#fffdf7] px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
+                />
+                <p className="mt-1 text-xs text-[#666666]">
+                  Se deixar em branco, o link do Google Maps será gerado
+                  automaticamente com o nome da loja e o endereço.
+                </p>
+              </div>
+
+              {mensagemMapa && (
+                <div
+                  role="status"
+                  className={`rounded-[16px] border px-4 py-3 text-sm font-semibold ${
+                    mensagemMapa.tipo === "sucesso"
+                      ? "border-green-600/30 bg-green-50 text-green-800"
+                      : "border-red-600/30 bg-red-50 text-red-800"
+                  }`}
+                >
+                  {mensagemMapa.texto}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3 pt-2">
+                <button
+                  type="submit"
+                  disabled={salvandoMapa || enviandoImagem}
+                  className="cursor-pointer rounded-[25px] border-2 border-[#d4af37] bg-[#c1272d] px-6 py-3 text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-[#8b1a1a] disabled:opacity-60"
+                >
+                  {salvandoMapa ? "Salvando..." : "Salvar Localização"}
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
       </main>
 
       <footer className="mt-[60px] px-5 py-10 text-black">

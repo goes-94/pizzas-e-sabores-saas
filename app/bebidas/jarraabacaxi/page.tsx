@@ -7,6 +7,12 @@ import { useCart } from "@/components/CartProvider";
 import { db } from "@/app/lib/firebase";
 import { EMPRESA_PADRAO } from "@/app/lib/pedidosFirestore";
 import { resolverEmpresaDoCliente } from "@/app/lib/lojaAtiva";
+import {
+  EspecificacaoDetalheProduto,
+  MapaPersonalizacoes,
+  ouvirPersonalizacoesEmpresa,
+  resolverBebidaPorSlug,
+} from "@/app/lib/produtosFirestore";
 
 interface ConfigLojaProduto {
   nomeLoja: string;
@@ -30,6 +36,44 @@ const CONFIG_PADRAO: ConfigLojaProduto = {
   youtubeUrl: "#",
 };
 
+const SLUG_BEBIDA = "sucoabacaxijarra";
+
+const ESPECIFICACOES_PADRAO: EspecificacaoDetalheProduto[] = [
+  {
+    titulo: "Volume",
+    descricao: "1.5lts.",
+  },
+  {
+    titulo: "Tipo",
+    descricao: "Suco sabor Abacaxi.",
+  },
+  {
+    titulo: "Embalagem",
+    descricao: "Jarra.",
+  },
+  {
+    titulo: "Marca",
+    descricao: "Suco Natural",
+  },
+  {
+    titulo: "Indicação",
+    descricao: "Ideal para compartilhar em grupo.",
+  },
+];
+
+const DADOS_PADRAO_BEBIDA = {
+  nome: "Suco de Abacaxi - 1.5Lts",
+  preco: 10,
+  imagem: "/img/jarrasucoabacaxio5.jpg",
+  imagemAlt: "Suco de Abacaxi - Jarra - Imagem Principal",
+  descricao:
+    "O Suco Natural de Abacaxi é uma bebida tropical refrescante, com sabor doce e levemente ácido que agrada em qualquer ocasião. Rico em vitamina C e bromelina, auxilia na digestão, tornando-se uma escolha saudável e deliciosa para acompanhar suas refeições.",
+  tituloDescricaoLonga: "Sabor Natural da Fruta",
+  descricaoLonga:
+    "O suco de abacaxi é conhecido por sua refrescância e equilíbrio entre doçura e acidez. É perfeito para dias quentes e combina muito bem com pizzas, massas e pratos leves. Além de saboroso, traz benefícios à saúde e é uma das bebidas tropicais mais apreciadas no Brasil.",
+  especificacoesDetalhadas: ESPECIFICACOES_PADRAO,
+};
+
 function textoLimpo(valor: unknown): string {
   return typeof valor === "string" ? valor.trim() : "";
 }
@@ -38,6 +82,8 @@ export default function SucoAbacaxiJarraPage() {
   const { adicionarItem, totalItens } = useCart();
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaProduto>(CONFIG_PADRAO);
+  const [mapaPersonalizacoes, setMapaPersonalizacoes] =
+    useState<MapaPersonalizacoes>({});
   const [adicionado, setAdicionado] = useState(false);
 
   useEffect(() => {
@@ -46,11 +92,26 @@ export default function SucoAbacaxiJarraPage() {
 
     if (empresaResolvida === EMPRESA_PADRAO) {
       setConfigLoja(CONFIG_PADRAO);
+      setMapaPersonalizacoes({});
       return;
     }
 
     let ativo = true;
     setConfigLoja(CONFIG_PADRAO);
+
+    const unsubscribeProdutos = ouvirPersonalizacoesEmpresa(
+      empresaResolvida,
+      (novoMapa) => {
+        if (ativo) {
+          setMapaPersonalizacoes(novoMapa);
+        }
+      },
+      () => {
+        if (ativo) {
+          setMapaPersonalizacoes({});
+        }
+      }
+    );
 
     async function carregarConfigEmpresa() {
       try {
@@ -110,8 +171,39 @@ export default function SucoAbacaxiJarraPage() {
 
     return () => {
       ativo = false;
+      unsubscribeProdutos();
     };
   }, []);
+
+  const bebidaResolvida = resolverBebidaPorSlug(
+    SLUG_BEBIDA,
+    empresaAtiva,
+    mapaPersonalizacoes
+  );
+
+  const nomeBebida = bebidaResolvida?.nome || DADOS_PADRAO_BEBIDA.nome;
+  const precoBebida = Number(
+    bebidaResolvida?.preco ?? DADOS_PADRAO_BEBIDA.preco
+  );
+  const imagemBebida = bebidaResolvida?.imagem || DADOS_PADRAO_BEBIDA.imagem;
+  const imagemAltBebida =
+    bebidaResolvida?.imagemAlt || `${nomeBebida} - Imagem Principal`;
+  const descricaoBebida =
+    bebidaResolvida?.descricao || DADOS_PADRAO_BEBIDA.descricao;
+
+  const tituloSecaoLonga =
+    textoLimpo(bebidaResolvida?.tituloDescricaoLonga) ||
+    DADOS_PADRAO_BEBIDA.tituloDescricaoLonga;
+
+  const textoDescricaoLonga =
+    textoLimpo(bebidaResolvida?.descricaoLonga) ||
+    DADOS_PADRAO_BEBIDA.descricaoLonga;
+
+  const especificacoes =
+    bebidaResolvida?.especificacoesDetalhadas &&
+    bebidaResolvida.especificacoesDetalhadas.length > 0
+      ? bebidaResolvida.especificacoesDetalhadas
+      : DADOS_PADRAO_BEBIDA.especificacoesDetalhadas;
 
   const queryEmpresa =
     empresaAtiva && empresaAtiva !== EMPRESA_PADRAO
@@ -119,43 +211,20 @@ export default function SucoAbacaxiJarraPage() {
       : "";
 
   const mensagemWhatsApp = encodeURIComponent(
-    `Olá! Gostaria de fazer o pedido de um Suco de Abacaxi - Jarra:1.5lts na ${configLoja.nomeLoja}`
+    `Olá! Gostaria de fazer o pedido de um ${nomeBebida} na ${configLoja.nomeLoja}`
   );
   const whatsappFlutuanteHref = `https://wa.me/${configLoja.whatsapp}`;
   const whatsappPedidoHref = `https://wa.me/${configLoja.whatsapp}?text=${mensagemWhatsApp}`;
 
   function handleAdicionarCarrinho() {
-    adicionarItem({ nome: "Suco de Abacaxi - Jarra", preco: 10 });
+    adicionarItem({ nome: nomeBebida, preco: precoBebida });
     setAdicionado(true);
     window.setTimeout(() => setAdicionado(false), 1500);
   }
 
-  const especificacoes = [
-    {
-      titulo: "Volume",
-      descricao: "1.5lts.",
-    },
-    {
-      titulo: "Tipo",
-      descricao: "Suco sabor Abacaxi.",
-    },
-    {
-      titulo: "Embalagem",
-      descricao: "Jarra.",
-    },
-    {
-      titulo: "Marca",
-      descricao: "Suco Natural",
-    },
-    {
-      titulo: "Indicação",
-      descricao: "Ideal para compartilhar em grupo.",
-    },
-  ];
-
   return (
     <div
-      className="min-h-screen bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
+      className="min-h-screen overflow-x-hidden bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
       style={{ backgroundImage: "url('/img/fundo-bokeh-claro.jpg')" }}
     >
       {/* Header */}
@@ -219,8 +288,8 @@ export default function SucoAbacaxiJarraPage() {
       </a>
 
       {/* Seção principal de detalhes */}
-      <section className="product-details-section mx-auto max-w-[1200px] px-5 py-6">
-        <div className="product-details-container container">
+      <section className="product-details-section mx-auto max-w-[1200px] px-4 py-6 sm:px-6">
+        <div className="product-details-container min-w-0">
           <p className="breadcrumb mb-6 text-sm font-semibold uppercase tracking-wider text-[#555]">
             <Link
               href={`/${queryEmpresa}`}
@@ -234,35 +303,33 @@ export default function SucoAbacaxiJarraPage() {
               className="text-[#b22222] no-underline hover:underline"
             >
               Bebidas
-            </Link>
+            </Link>{" "}
+            / {nomeBebida}
           </p>
 
-          <div className="product-content-wrapper flex flex-col items-center gap-10 rounded-[35px] bg-white/95 p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)] md:flex-row md:items-start md:p-9">
+          <div className="product-content-wrapper flex min-w-0 flex-col items-center gap-8 overflow-hidden rounded-[35px] bg-white/95 p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)] md:flex-row md:items-start md:gap-10 md:p-9">
             {/* Imagem principal */}
-            <div className="image-gallery w-full flex-1 text-center md:min-w-[340px]">
+            <div className="image-gallery w-full min-w-0 text-center md:w-[380px] md:shrink-0">
               <img
-                src="/img/jarrasucoabacaxio5.jpg"
-                alt="Suco de Abacaxi - Jarra - Imagem Principal"
-                className="main-product-image mx-auto h-auto w-full max-w-[440px] rounded-[30px] border-4 border-[#d4af37] object-cover shadow-[0_8px_20px_rgba(0,0,0,0.2)]"
+                src={imagemBebida}
+                alt={imagemAltBebida}
+                className="main-product-image mx-auto h-auto w-full max-w-[380px] rounded-[30px] border-4 border-[#d4af37] object-cover shadow-[0_8px_20px_rgba(0,0,0,0.2)]"
               />
             </div>
 
             {/* Bloco de detalhes */}
-            <div className="details-block w-full flex-1 md:min-w-[400px]">
-              <h1 className="product-title mb-3 font-display text-4xl uppercase tracking-wide text-[#b22222] md:text-[2.8rem]">
-                Suco de Abacaxi - 1.5Lts
+            <div className="details-block w-full min-w-0 flex-1 break-words">
+              <h1 className="product-title mb-3 break-words font-display text-4xl uppercase tracking-wide text-[#b22222] md:text-[2.8rem]">
+                {nomeBebida}
               </h1>
 
-              <p className="product-short-description mb-5 text-[1.05rem] text-[#444444]">
-                O Suco Natural de Abacaxi é uma bebida tropical refrescante, com
-                sabor doce e levemente ácido que agrada em qualquer ocasião. Rico
-                em vitamina C e bromelina, auxilia na digestão, tornando-se uma
-                escolha saudável e deliciosa para acompanhar suas refeições.
+              <p className="product-short-description mb-6 break-words text-[1.05rem] text-[#444444]">
+                {descricaoBebida}
               </p>
 
-              <div className="price-and-action mb-7 flex flex-col items-start gap-3.5 sm:flex-row sm:flex-wrap sm:items-center">
+              <div className="price-and-action mb-7 flex flex-col items-start gap-3">
                 <span className="price text-[1.8rem] font-bold text-[#d4af37]">
-                  R$10,00
+                  R${precoBebida.toFixed(2).replace(".", ",")}
                 </span>
 
                 <a
@@ -277,8 +344,8 @@ export default function SucoAbacaxiJarraPage() {
                 <button
                   type="button"
                   onClick={handleAdicionarCarrinho}
-                  data-nome="Suco de Abacaxi - Jarra"
-                  data-preco="10.00"
+                  data-nome={nomeBebida}
+                  data-preco={precoBebida.toFixed(2)}
                   className="btn-carrinho cursor-pointer rounded-[30px] border-2 border-[#d4af37] bg-[#c1272d] px-5 py-3 text-xs font-bold uppercase tracking-wider text-white transition-all duration-300 hover:bg-[#8b1a1a] sm:text-sm"
                 >
                   {adicionado ? "Adicionado ✓" : "Adicionar ao Carrinho"}
@@ -288,33 +355,29 @@ export default function SucoAbacaxiJarraPage() {
               <h2 className="specs-title mt-5 mb-2.5 font-display text-2xl uppercase text-[#b22222]">
                 Especificações Técnicas
               </h2>
-              <ul className="specs-list mb-6 list-none space-y-2 p-0">
+              <ul className="specs-list mb-6 list-none space-y-2 break-words p-0">
                 {especificacoes.map((spec) => (
                   <li
-                    key={spec.titulo}
-                    className="text-sm text-[#333333] sm:text-base"
+                    key={`${spec.titulo}-${spec.descricao}`}
+                    className="break-words text-sm text-[#333333] sm:text-base"
                   >
                     <strong>{spec.titulo}:</strong> {spec.descricao}
                   </li>
                 ))}
               </ul>
 
-              <h2 className="description-title mt-5 mb-2.5 font-display text-2xl uppercase text-[#b22222]">
-                Sabor Natural da Fruta
+              <h2 className="description-title mt-5 mb-2.5 break-words font-display text-2xl uppercase text-[#b22222]">
+                {tituloSecaoLonga}
               </h2>
-              <p className="full-description mb-6 text-sm text-[#444444] sm:text-base">
-                O suco de abacaxi é conhecido por sua refrescância e equilíbrio
-                entre doçura e acidez. É perfeito para dias quentes e combina
-                muito bem com pizzas, massas e pratos leves. Além de saboroso,
-                traz benefícios à saúde e é uma das bebidas tropicais mais
-                apreciadas no Brasil.
+              <p className="full-description mb-6 break-words text-sm text-[#444444] sm:text-base">
+                {textoDescricaoLonga}
               </p>
 
               <a
                 href={whatsappPedidoHref}
                 target="_blank"
                 rel="noreferrer"
-                className="btn-whatsapp mt-20 inline-flex items-center gap-2 rounded-[30px] border-2 border-[#d4af37] bg-[#fff8e1] px-5 py-3 text-xs font-bold uppercase tracking-wider text-[#b22222] no-underline transition-colors hover:bg-[#ffefc2] sm:text-sm"
+                className="btn-whatsapp mt-8 inline-flex max-w-full items-center gap-2 rounded-[30px] border-2 border-[#d4af37] bg-[#fff8e1] px-5 py-3 text-xs font-bold uppercase tracking-wider text-[#b22222] no-underline transition-colors hover:bg-[#ffefc2] sm:text-sm"
               >
                 <i className="icon-whatsapp not-italic">📱</i> Fale Conosco e
                 Personalize seu Pedido
