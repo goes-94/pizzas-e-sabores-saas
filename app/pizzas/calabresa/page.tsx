@@ -283,7 +283,7 @@ export default function CalabresaPage() {
         className="group fixed bottom-5 right-5 z-[9999]"
       >
         <img
-          src="/img/icone-whatsapp.png"
+          src="/img/icone-whatsapp.webp"
           alt="WhatsApp"
           className="h-auto w-[55px] rounded-full shadow-[0_4px_12px_rgba(0,0,0,0.25)] transition-transform duration-300 group-hover:scale-110"
         />
