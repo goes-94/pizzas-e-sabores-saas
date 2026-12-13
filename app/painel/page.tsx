@@ -28,6 +28,7 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  Image as ImageIcon,
   LogOut,
   MapPin,
   Menu,
@@ -86,8 +87,15 @@ interface GastoItem {
   criadoEm?: string;
 }
 
-type AbaPainel = "pedidos" | "gastos" | "produtos" | "mapa" | "assinatura";
+type AbaPainel =
+  | "pedidos"
+  | "gastos"
+  | "produtos"
+  | "mapa"
+  | "aparencia"
+  | "assinatura";
 
+const FUNDO_BOKEH_PADRAO = "/img/fundo-bokeh-claro.jpg";
 const PRICE_ID_ASSINATURA = "price_1Uk9aOACMcKS7wjSdAkpNb5T";
 
 const CONFIG_PADRAO: ConfigLojaPainel = {
@@ -182,7 +190,6 @@ function converterParaDate(valor: unknown): Date | null {
   if (typeof valor === "string") {
     const limpo = valor.trim();
     if (!limpo) return null;
-    // Suporte a DD/MM/YYYY opcionalmente com hora
     const matchBr = limpo.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
     if (matchBr) {
       const [, dia, mes, ano, hora = "00", min = "00"] = matchBr;
@@ -246,6 +253,14 @@ export default function PainelPage() {
   const [salvandoGasto, setSalvandoGasto] = useState(false);
   const [filtroMesGasto, setFiltroMesGasto] = useState<string>("todos");
 
+  // Estado do Plano de Fundo Personalizado da Loja
+  const [fundoLojaUrl, setFundoLojaUrl] = useState<string>(FUNDO_BOKEH_PADRAO);
+  const [enviandoFundo, setEnviandoFundo] = useState(false);
+  const [mensagemFundo, setMensagemFundo] = useState<{
+    tipo: "sucesso" | "erro";
+    texto: string;
+  } | null>(null);
+
   // Estado da assinatura Stripe da unidade logada
   const [assinaturaUnidade, setAssinaturaUnidade] =
     useState<StatusAssinaturaUnidade>(ASSINATURA_PADRAO);
@@ -290,7 +305,9 @@ export default function PainelPage() {
     setConfigLoja(CONFIG_PADRAO);
     setMapaForm(MAPA_PADRAO);
     setAssinaturaUnidade(ASSINATURA_PADRAO);
+    setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
     setMensagemMapa(null);
+    setMensagemFundo(null);
 
     if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) {
       return;
@@ -307,6 +324,7 @@ export default function PainelPage() {
           setConfigLoja(CONFIG_PADRAO);
           setMapaForm(MAPA_PADRAO);
           setAssinaturaUnidade(ASSINATURA_PADRAO);
+          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
           return;
         }
 
@@ -314,9 +332,11 @@ export default function PainelPage() {
         const rodape = (data.footer || data.rodape || {}) as Record<string, unknown>;
         const mapaObj = (data.mapa || {}) as Record<string, unknown>;
         const assinaturaObj = (data.assinatura || {}) as Record<string, unknown>;
+        const visualObj = (data.visual || {}) as Record<string, unknown>;
 
         const whatsappExtraido = textoLimpo(rodape.whatsapp || data.whatsapp).replace(/\D/g, "");
         const telefoneExtraido = textoLimpo(rodape.telefone || data.telefone);
+        const fundoSalvo = textoLimpo(visualObj.fundoUrl || data.fundoUrl);
 
         setConfigLoja({
           nomeLoja:
@@ -344,12 +364,15 @@ export default function PainelPage() {
             (assinaturaObj.ativa ? "active" : "pendente"),
           valorMensal: Number(assinaturaObj.valorMensal) || 78,
         });
+
+        setFundoLojaUrl(fundoSalvo || FUNDO_BOKEH_PADRAO);
       } catch (err) {
         console.error("[Painel] Erro ao carregar configurações da empresa:", err);
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
           setMapaForm(MAPA_PADRAO);
           setAssinaturaUnidade(ASSINATURA_PADRAO);
+          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
         }
       }
     }
@@ -668,6 +691,114 @@ export default function PainelPage() {
     }
   }
 
+  // Ações de Upload e Restauração do Plano de Fundo (do disco C:\)
+  async function handleSelecionarFundoPersonalizado(
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const arquivo = e.target.files?.[0];
+    if (!arquivo) return;
+
+    setMensagemFundo(null);
+
+    if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) {
+      setMensagemFundo({
+        tipo: "erro",
+        texto: "Entre na conta de uma unidade específica antes de alterar o plano de fundo.",
+      });
+      e.target.value = "";
+      return;
+    }
+
+    if (!arquivo.type.startsWith("image/")) {
+      setMensagemFundo({
+        tipo: "erro",
+        texto: "Selecione um arquivo de imagem válido (JPG, PNG ou WEBP).",
+      });
+      e.target.value = "";
+      return;
+    }
+
+    if (arquivo.size > 4 * 1024 * 1024) {
+      setMensagemFundo({
+        tipo: "erro",
+        texto: "A imagem deve ter no máximo 4 MB para carregar rápido para seus clientes.",
+      });
+      e.target.value = "";
+      return;
+    }
+
+    setEnviandoFundo(true);
+    try {
+      const storage = getStorage(db.app);
+      const extensao = arquivo.name.split(".").pop()?.toLowerCase() || "jpg";
+      const caminhoStorage = `empresas/${empresaAtiva}/visual/fundo.${extensao}`;
+      const storageRef = ref(storage, caminhoStorage);
+
+      await uploadBytes(storageRef, arquivo);
+      const urlDownload = await getDownloadURL(storageRef);
+      const urlComVersao = `${urlDownload}&v=${Date.now()}`;
+
+      await setDoc(
+        doc(db, "empresas", empresaAtiva),
+        {
+          fundoUrl: urlComVersao,
+          visual: {
+            fundoUrl: urlComVersao,
+          },
+        },
+        { merge: true }
+      );
+
+      setFundoLojaUrl(urlComVersao);
+      setMensagemFundo({
+        tipo: "sucesso",
+        texto: "Plano de fundo atualizado com sucesso! Já está ativo na sua loja.",
+      });
+    } catch (err) {
+      console.error("[Painel] Erro ao enviar imagem de fundo:", err);
+      setMensagemFundo({
+        tipo: "erro",
+        texto: "Não foi possível enviar a imagem. Verifique sua conexão e tente novamente.",
+      });
+    } finally {
+      setEnviandoFundo(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleRestaurarFundoPadrao() {
+    if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) return;
+    setEnviandoFundo(true);
+    setMensagemFundo(null);
+
+    try {
+      await setDoc(
+        doc(db, "empresas", empresaAtiva),
+        {
+          fundoUrl: "",
+          visual: {
+            fundoUrl: "",
+          },
+        },
+        { merge: true }
+      );
+
+      setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+      setMensagemFundo({
+        tipo: "sucesso",
+        texto: "Plano de fundo padrão restaurado com sucesso.",
+      });
+    } catch (err) {
+      console.error("[Painel] Erro ao restaurar fundo padrão:", err);
+      setMensagemFundo({
+        tipo: "erro",
+        texto: "Erro ao restaurar o fundo padrão.",
+      });
+    } finally {
+      setEnviandoFundo(false);
+    }
+  }
+
   async function handleSelecionarArquivoRegiao(e: React.ChangeEvent<HTMLInputElement>) {
     const arquivo = e.target.files?.[0];
     if (!arquivo) return;
@@ -935,6 +1066,11 @@ export default function PainelPage() {
       grupo: "Configurações da Unidade",
       itens: [
         {
+          id: "aparencia" as AbaPainel,
+          label: "Aparência e Fundo",
+          icon: ImageIcon,
+        },
+        {
           id: "mapa" as AbaPainel,
           label: "Localização e Mapa",
           icon: MapPin,
@@ -1057,9 +1193,9 @@ export default function PainelPage() {
     </div>
   );
 
-const renderSidebarConteudo = () => (
+  const renderSidebarConteudo = () => (
     <div className="flex h-full max-h-screen flex-col bg-[#1c1111] text-white">
-      {/* 1. Topo Fixo da Sidebar */}
+      {/* 1. Topo Fixo */}
       <div className="shrink-0 border-b border-white/10 px-5 py-4">
         <div className="flex items-center justify-between">
           <div className="min-w-0">
@@ -1086,7 +1222,7 @@ const renderSidebarConteudo = () => (
         </div>
       </div>
 
-      {/* 2. Meio Rolável (overflow-y-auto + min-h-0 evita empurrar o rodapé para fora) */}
+      {/* 2. Meio Rolável (min-h-0 flex-1 overflow-y-auto garante que o rodapé nunca suma) */}
       <nav className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4">
         {MENU_SECOES.map((secao) => (
           <div key={secao.grupo}>
@@ -1170,7 +1306,7 @@ const renderSidebarConteudo = () => (
         </div>
       </nav>
 
-      {/* 3. Rodapé Sempre Visível na Base da Tela */}
+      {/* 3. Rodapé Sempre Visível */}
       <div className="shrink-0 border-t border-white/10 bg-[#160d0d] p-3.5">
         {usuarioEmail && (
           <p className="mb-2.5 truncate px-2 text-xs text-gray-400" title={usuarioEmail}>
@@ -1227,9 +1363,11 @@ const renderSidebarConteudo = () => (
                     ? "Controle de Gastos"
                     : abaAtiva === "produtos"
                       ? "Produtos e Cardápio"
-                      : abaAtiva === "mapa"
-                        ? "Localização e Área de Entrega"
-                        : "Plano e Assinatura"}
+                      : abaAtiva === "aparencia"
+                        ? "Aparência e Fundo"
+                        : abaAtiva === "mapa"
+                          ? "Localização e Área de Entrega"
+                          : "Plano e Assinatura"}
               </h1>
             </div>
           </div>
@@ -1263,6 +1401,15 @@ const renderSidebarConteudo = () => (
                 </>
               )}
             </button>
+
+            <Link
+              href={`/${queryEmpresa}`}
+              target="_blank"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-bold text-gray-700 no-underline transition-colors hover:bg-gray-50"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-[#b22222]" />
+              Ver Loja
+            </Link>
           </div>
         </header>
 
@@ -1445,7 +1592,6 @@ const renderSidebarConteudo = () => (
           {/* ABA 2: PLANILHA DE CONTROLE DE GASTOS */}
           {abaAtiva === "gastos" && (
             <div className="space-y-6">
-              {/* Formulário de Lançamento / Edição */}
               <section className="rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
                 <div className="mb-4 flex items-center justify-between">
                   <div>
@@ -1526,7 +1672,7 @@ const renderSidebarConteudo = () => (
                     />
                   </div>
 
-                  <div className="sm:col-span-2 lg:col-span-5 flex justify-end pt-1">
+                  <div className="flex justify-end pt-1 sm:col-span-2 lg:col-span-5">
                     <button
                       type="submit"
                       disabled={salvandoGasto}
@@ -1543,7 +1689,6 @@ const renderSidebarConteudo = () => (
                 </form>
               </section>
 
-              {/* Tabela Planilha de Gastos */}
               <section className="rounded-2xl border border-[#e6dcc3] bg-white shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-6 py-4">
                   <div className="flex items-center gap-3">
@@ -1646,7 +1791,10 @@ const renderSidebarConteudo = () => (
                       </tbody>
                       <tfoot>
                         <tr className="border-t-2 border-[#e6dcc3] bg-gray-50 font-bold">
-                          <td colSpan={3} className="px-5 py-4 text-right text-xs uppercase text-gray-600">
+                          <td
+                            colSpan={3}
+                            className="px-5 py-4 text-right text-xs uppercase text-gray-600"
+                          >
                             Soma Total dos Gastos:
                           </td>
                           <td className="whitespace-nowrap px-5 py-4 text-base text-red-700">
@@ -1662,12 +1810,92 @@ const renderSidebarConteudo = () => (
             </div>
           )}
 
+          {/* ABA 3: PRODUTOS E CARDÁPIO */}
           {abaAtiva === "produtos" && (
             <section className="rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
               <EditorProdutosLoja empresaId={empresaAtiva} />
             </section>
           )}
 
+          {/* ABA 4: APARÊNCIA E PLANO DE FUNDO PERSONALIZADO */}
+          {abaAtiva === "aparencia" && (
+            <section className="max-w-2xl rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
+              <h2 className="font-display text-2xl uppercase text-[#b22222]">
+                Plano de Fundo da Loja
+              </h2>
+              <p className="mt-1 text-sm text-gray-500">
+                Envie uma imagem editada do seu computador para personalizar o fundo do Cardápio,
+                Bebidas e Carrinho da sua unidade.
+              </p>
+
+              <div className="mt-6">
+                <p className="mb-2 text-xs font-bold uppercase text-gray-700">
+                  Pré-visualização Atual
+                </p>
+                <div
+                  className="relative flex h-52 w-full items-center justify-center overflow-hidden rounded-2xl border-2 border-[#d4af37] bg-cover bg-center shadow-inner"
+                  style={{ backgroundImage: `url('${fundoLojaUrl}')` }}
+                >
+                  <div className="rounded-2xl bg-white/90 px-6 py-4 text-center shadow-md backdrop-blur-xs">
+                    <p className="font-display text-2xl uppercase text-[#b22222]">
+                      {configLoja.nomeLoja}
+                    </p>
+                    <p className="text-xs text-gray-600">
+                      Exemplo de contraste dos cards sobre o seu fundo
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <label
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#b22222] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#8b1a1a] ${
+                    enviandoFundo ? "pointer-events-none opacity-60" : ""
+                  }`}
+                >
+                  <ImageIcon className="h-4 w-4" />
+                  {enviandoFundo ? "Enviando imagem..." : "Escolher Imagem do Computador"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={enviandoFundo}
+                    onChange={handleSelecionarFundoPersonalizado}
+                    className="hidden"
+                  />
+                </label>
+
+                {fundoLojaUrl !== FUNDO_BOKEH_PADRAO && (
+                  <button
+                    type="button"
+                    disabled={enviandoFundo}
+                    onClick={handleRestaurarFundoPadrao}
+                    className="cursor-pointer rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-xs font-bold text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    Restaurar Fundo Padrão
+                  </button>
+                )}
+              </div>
+
+              <p className="mt-3 text-xs text-gray-500">
+                Recomendação: imagens horizontais (1920x1080px) em JPG ou WEBP com até 4 MB e
+                tons claros ou suaves para manter boa leitura dos produtos.
+              </p>
+
+              {mensagemFundo && (
+                <p
+                  className={`mt-4 rounded-xl px-4 py-3 text-xs font-semibold ${
+                    mensagemFundo.tipo === "sucesso"
+                      ? "bg-emerald-50 text-emerald-800"
+                      : "bg-red-50 text-red-800"
+                  }`}
+                >
+                  {mensagemFundo.texto}
+                </p>
+              )}
+            </section>
+          )}
+
+          {/* ABA 5: LOCALIZAÇÃO E MAPA */}
           {abaAtiva === "mapa" && (
             <section className="max-w-2xl rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
               <h2 className="font-display text-2xl uppercase text-[#b22222]">
@@ -1761,6 +1989,7 @@ const renderSidebarConteudo = () => (
             </section>
           )}
 
+          {/* ABA 6: PLANO E ASSINATURA */}
           {abaAtiva === "assinatura" && (
             <section className="max-w-2xl rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
               <div className="flex items-start justify-between gap-4">
