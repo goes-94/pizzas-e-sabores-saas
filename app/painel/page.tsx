@@ -4,25 +4,47 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+} from "firebase/firestore";
 import { getDownloadURL, getStorage, ref, uploadBytes } from "firebase/storage";
 import {
   BarChart3,
   Building2,
+  Calendar,
   Check,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   Copy,
   CreditCard,
+  ExternalLink,
   LogOut,
   MapPin,
+  Menu,
+  Pencil,
+  Plus,
+  Receipt,
   RefreshCw,
+  ShieldCheck,
+  Trash2,
   UtensilsCrossed,
+  X,
 } from "lucide-react";
 import EditorProdutosLoja from "@/components/EditorProdutosLoja";
 import { auth, db } from "../lib/firebase";
 import { sairUsuarioAuth } from "../lib/authFirestore";
 import { gerarLinkCompraEmpresa } from "../lib/lojaAtiva";
-import { useCart, StatusPedido } from "@/components/CartProvider";
+import { StatusPedido } from "@/components/CartProvider";
 import {
   atualizarStatusPedido as atualizarStatusPedidoFirestore,
   EMPRESA_PADRAO,
@@ -55,7 +77,16 @@ interface StatusAssinaturaUnidade {
   valorMensal: number;
 }
 
-type AbaPainel = "pedidos" | "produtos" | "mapa";
+interface GastoItem {
+  id: string;
+  item: string;
+  fornecedor: string;
+  valor: number;
+  data: string; // formato YYYY-MM-DD
+  criadoEm?: string;
+}
+
+type AbaPainel = "pedidos" | "gastos" | "produtos" | "mapa" | "assinatura";
 
 const PRICE_ID_ASSINATURA = "price_1Uk9aOACMcKS7wjSdAkpNb5T";
 
@@ -89,14 +120,14 @@ function textoLimpo(valor: unknown): string {
   return typeof valor === "string" ? valor.trim() : "";
 }
 
-function obterEstiloStatus(status: StatusPedido): React.CSSProperties {
+function obterBadgeStatus(status: StatusPedido): string {
   if (status === "Pendente") {
-    return { backgroundColor: "#ffea04", color: "#000000" };
+    return "bg-amber-100 text-amber-900 border-amber-300";
   }
   if (status === "Entregue") {
-    return { backgroundColor: "#00ff73", color: "#000000" };
+    return "bg-emerald-100 text-emerald-900 border-emerald-300";
   }
-  return { backgroundColor: "#f10707", color: "#ffffff" };
+  return "bg-red-100 text-red-900 border-red-300";
 }
 
 function chavePedido(pedido: Pedido, fallbackIndex: number): string {
@@ -106,11 +137,96 @@ function chavePedido(pedido: Pedido, fallbackIndex: number): string {
   );
 }
 
+// Compatível com qualquer campo que venha de Pedido sem erro de tipagem
+function obterTextoItens(pedido: Pedido): string {
+  const p = pedido as Pedido & {
+    pedido?: string;
+    itens?: string | Array<{ nome?: string; quantidade?: number }>;
+    itensTexto?: string;
+  };
+
+  if (typeof p.pedido === "string" && p.pedido.trim()) return p.pedido;
+  if (typeof p.itensTexto === "string" && p.itensTexto.trim()) return p.itensTexto;
+  if (typeof p.itens === "string" && p.itens.trim()) return p.itens;
+
+  if (Array.isArray(p.itens)) {
+    return p.itens
+      .map((item) => `${item.quantidade ?? 1}x ${item.nome ?? "Item"}`)
+      .join("\n");
+  }
+
+  return "-";
+}
+
+// Converte qualquer formato de data/Timestamp do Firestore para Date
+function converterParaDate(valor: unknown): Date | null {
+  if (!valor) return null;
+  if (valor instanceof Date) return isNaN(valor.getTime()) ? null : valor;
+
+  if (typeof valor === "object" && valor !== null) {
+    const obj = valor as { toDate?: () => Date; seconds?: number };
+    if (typeof obj.toDate === "function") {
+      const d = obj.toDate();
+      return isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof obj.seconds === "number") {
+      return new Date(obj.seconds * 1000);
+    }
+  }
+
+  if (typeof valor === "number") {
+    const d = new Date(valor);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  if (typeof valor === "string") {
+    const limpo = valor.trim();
+    if (!limpo) return null;
+    // Suporte a DD/MM/YYYY opcionalmente com hora
+    const matchBr = limpo.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
+    if (matchBr) {
+      const [, dia, mes, ano, hora = "00", min = "00"] = matchBr;
+      const d = new Date(Number(ano), Number(mes) - 1, Number(dia), Number(hora), Number(min));
+      return isNaN(d.getTime()) ? null : d;
+    }
+    const d = new Date(limpo);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  return null;
+}
+
+function obterChaveDiaISO(date: Date): string {
+  const ano = date.getFullYear();
+  const mes = String(date.getMonth() + 1).padStart(2, "0");
+  const dia = String(date.getDate()).padStart(2, "0");
+  return `${ano}-${mes}-${dia}`;
+}
+
+function formatarDiaCurto(chaveISO: string): string {
+  if (chaveISO === "sem-data") return "Sem data registrada";
+  const [ano, mes, dia] = chaveISO.split("-");
+  if (!ano || !mes || !dia) return chaveISO;
+  return `${dia}/${mes}`;
+}
+
+function formatarHora(date: Date | null): string {
+  if (!date) return "";
+  return date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+function dataHojeISO(): string {
+  return obterChaveDiaISO(new Date());
+}
+
 export default function PainelPage() {
   const router = useRouter();
-  const { totalItens } = useCart();
 
   const [abaAtiva, setAbaAtiva] = useState<AbaPainel>("pedidos");
+  const [menuMobileAberto, setMenuMobileAberto] = useState(false);
+  const [filtroStatus, setFiltroStatus] = useState<"Todos" | StatusPedido>("Todos");
+  const [diasExpandidos, setDiasExpandidos] = useState<Record<string, boolean>>({});
+
   const [autorizado, setAutorizado] = useState(false);
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaPainel>(CONFIG_PADRAO);
@@ -119,6 +235,16 @@ export default function PainelPage() {
   const [atualizandoKey, setAtualizandoKey] = useState<string | null>(null);
   const [linkCopiado, setLinkCopiado] = useState(false);
   const [cicloSincronizacao, setCicloSincronizacao] = useState(0);
+
+  // Estados da Planilha de Gastos
+  const [gastos, setGastos] = useState<GastoItem[]>([]);
+  const [gastoItemInput, setGastoItemInput] = useState("");
+  const [gastoFornecedorInput, setGastoFornecedorInput] = useState("");
+  const [gastoValorInput, setGastoValorInput] = useState("");
+  const [gastoDataInput, setGastoDataInput] = useState<string>(dataHojeISO());
+  const [gastoEditandoId, setGastoEditandoId] = useState<string | null>(null);
+  const [salvandoGasto, setSalvandoGasto] = useState(false);
+  const [filtroMesGasto, setFiltroMesGasto] = useState<string>("todos");
 
   // Estado da assinatura Stripe da unidade logada
   const [assinaturaUnidade, setAssinaturaUnidade] =
@@ -144,12 +270,14 @@ export default function PainelPage() {
     const retornoAssinatura = params.get("assinatura");
 
     if (retornoAssinatura === "sucesso") {
+      setAbaAtiva("assinatura");
       setAvisoAssinatura({
         tipo: "sucesso",
         texto:
           "Pagamento enviado ao Stripe! O status da assinatura da unidade será atualizado em instantes.",
       });
     } else if (retornoAssinatura === "cancelada") {
+      setAbaAtiva("assinatura");
       setAvisoAssinatura({
         tipo: "alerta",
         texto:
@@ -183,54 +311,30 @@ export default function PainelPage() {
         }
 
         const data = snap.data() as Record<string, unknown>;
-        const rodape = (data.footer || data.rodape || {}) as Record<
-          string,
-          unknown
-        >;
+        const rodape = (data.footer || data.rodape || {}) as Record<string, unknown>;
         const mapaObj = (data.mapa || {}) as Record<string, unknown>;
-        const assinaturaObj = (data.assinatura || {}) as Record<
-          string,
-          unknown
-        >;
+        const assinaturaObj = (data.assinatura || {}) as Record<string, unknown>;
 
-        const whatsappExtraido = textoLimpo(
-          rodape.whatsapp || data.whatsapp
-        ).replace(/\D/g, "");
+        const whatsappExtraido = textoLimpo(rodape.whatsapp || data.whatsapp).replace(/\D/g, "");
         const telefoneExtraido = textoLimpo(rodape.telefone || data.telefone);
 
         setConfigLoja({
           nomeLoja:
-            textoLimpo(data.nomeFantasia || data.nome || data.titulo) ||
-            CONFIG_PADRAO.nomeLoja,
-          slogan:
-            textoLimpo(rodape.slogan || data.slogan) || CONFIG_PADRAO.slogan,
-          email:
-            textoLimpo(rodape.email || data.email) || CONFIG_PADRAO.email,
-          telefone:
-            telefoneExtraido || whatsappExtraido || CONFIG_PADRAO.telefone,
+            textoLimpo(data.nomeFantasia || data.nome || data.titulo) || CONFIG_PADRAO.nomeLoja,
+          slogan: textoLimpo(rodape.slogan || data.slogan) || CONFIG_PADRAO.slogan,
+          email: textoLimpo(rodape.email || data.email) || CONFIG_PADRAO.email,
+          telefone: telefoneExtraido || whatsappExtraido || CONFIG_PADRAO.telefone,
           whatsapp: whatsappExtraido || CONFIG_PADRAO.whatsapp,
-          facebookUrl:
-            textoLimpo(rodape.facebookUrl || data.facebookUrl) ||
-            CONFIG_PADRAO.facebookUrl,
-          instagramUrl:
-            textoLimpo(rodape.instagramUrl || data.instagramUrl) ||
-            CONFIG_PADRAO.instagramUrl,
-          youtubeUrl:
-            textoLimpo(rodape.youtubeUrl || data.youtubeUrl) ||
-            CONFIG_PADRAO.youtubeUrl,
+          facebookUrl: textoLimpo(rodape.facebookUrl || data.facebookUrl) || CONFIG_PADRAO.facebookUrl,
+          instagramUrl: textoLimpo(rodape.instagramUrl || data.instagramUrl) || CONFIG_PADRAO.instagramUrl,
+          youtubeUrl: textoLimpo(rodape.youtubeUrl || data.youtubeUrl) || CONFIG_PADRAO.youtubeUrl,
         });
 
         setMapaForm({
-          regiaoTitulo: textoLimpo(
-            mapaObj.regiaoTitulo || data.regiaoTitulo || data.bairro
-          ),
+          regiaoTitulo: textoLimpo(mapaObj.regiaoTitulo || data.regiaoTitulo || data.bairro),
           endereco: textoLimpo(mapaObj.endereco || data.endereco),
-          mapaUrl: textoLimpo(
-            mapaObj.mapaUrl || data.mapaUrl || data.linkMapa
-          ),
-          imagemRegiao: textoLimpo(
-            mapaObj.imagemRegiao || data.imagemRegiao || data.imagemMapa
-          ),
+          mapaUrl: textoLimpo(mapaObj.mapaUrl || data.mapaUrl || data.linkMapa),
+          imagemRegiao: textoLimpo(mapaObj.imagemRegiao || data.imagemRegiao || data.imagemMapa),
         });
 
         setAssinaturaUnidade({
@@ -241,10 +345,7 @@ export default function PainelPage() {
           valorMensal: Number(assinaturaObj.valorMensal) || 78,
         });
       } catch (err) {
-        console.error(
-          "[Painel] Erro ao carregar configurações da empresa:",
-          err
-        );
+        console.error("[Painel] Erro ao carregar configurações da empresa:", err);
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
           setMapaForm(MAPA_PADRAO);
@@ -293,10 +394,7 @@ export default function PainelPage() {
         {
           empresaId: empresaLimpa,
           onError: (erro) => {
-            console.error(
-              "[Painel] Falha ao ouvir pedidos no Firestore:",
-              erro
-            );
+            console.error("[Painel] Falha ao ouvir pedidos no Firestore:", erro);
           },
         }
       );
@@ -313,8 +411,7 @@ export default function PainelPage() {
 
       let empresaDoUsuario =
         window.localStorage.getItem("empresaId")?.trim() || EMPRESA_PADRAO;
-      let emailAtivo =
-        window.localStorage.getItem("usuarioEmail")?.trim() || "";
+      let emailAtivo = window.localStorage.getItem("usuarioEmail")?.trim() || "";
 
       if (user) {
         window.localStorage.setItem("logado", "true");
@@ -328,9 +425,7 @@ export default function PainelPage() {
           if (snapUsuario.exists()) {
             const dadosUsuario = snapUsuario.data() as Record<string, unknown>;
             const empresaPerfil = textoLimpo(
-              dadosUsuario.empresaId ||
-                dadosUsuario.empresa ||
-                dadosUsuario.lojaId
+              dadosUsuario.empresaId || dadosUsuario.empresa || dadosUsuario.lojaId
             );
             if (empresaPerfil) {
               empresaDoUsuario = empresaPerfil;
@@ -338,10 +433,7 @@ export default function PainelPage() {
             }
           }
         } catch (err) {
-          console.error(
-            "[Painel] Erro ao consultar empresaId do usuário no Firestore:",
-            err
-          );
+          console.error("[Painel] Erro ao consultar empresaId do usuário:", err);
         }
       }
 
@@ -356,6 +448,56 @@ export default function PainelPage() {
       }
     };
   }, [router, cicloSincronizacao]);
+
+  // Escuta em tempo real dos Gastos da empresa no Firestore (com fallback localStorage)
+  useEffect(() => {
+    if (!autorizado || !empresaAtiva) return;
+
+    const chaveLocal = `gastos_${empresaAtiva}`;
+    if (typeof window !== "undefined") {
+      try {
+        const salvoLocal = window.localStorage.getItem(chaveLocal);
+        if (salvoLocal) {
+          setGastos(JSON.parse(salvoLocal) as GastoItem[]);
+        } else {
+          setGastos([]);
+        }
+      } catch {
+        setGastos([]);
+      }
+    }
+
+    const qGastos = query(
+      collection(db, "empresas", empresaAtiva, "gastos"),
+      orderBy("data", "desc")
+    );
+
+    const unsubscribeGastos = onSnapshot(
+      qGastos,
+      (snapshot) => {
+        const lista: GastoItem[] = snapshot.docs.map((docSnap) => {
+          const d = docSnap.data() as Record<string, unknown>;
+          return {
+            id: docSnap.id,
+            item: textoLimpo(d.item),
+            fornecedor: textoLimpo(d.fornecedor),
+            valor: Number(d.valor) || 0,
+            data: textoLimpo(d.data) || dataHojeISO(),
+            criadoEm: textoLimpo(d.criadoEm),
+          };
+        });
+        setGastos(lista);
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem(chaveLocal, JSON.stringify(lista));
+        }
+      },
+      (err) => {
+        console.error("[Painel] Erro ao ouvir gastos no Firestore:", err);
+      }
+    );
+
+    return () => unsubscribeGastos();
+  }, [autorizado, empresaAtiva]);
 
   const handleAtualizar = useCallback(() => {
     const empresaAtual =
@@ -408,10 +550,7 @@ export default function PainelPage() {
         }),
       });
 
-      const dados = (await resposta.json()) as {
-        url?: string;
-        error?: string;
-      };
+      const dados = (await resposta.json()) as { url?: string; error?: string };
 
       if (resposta.ok && dados.url) {
         window.location.href = dados.url;
@@ -436,26 +575,22 @@ export default function PainelPage() {
   }
 
   async function handleAlterarStatus(
-    index: number,
-    pedido: Pedido,
+    pedidoAlvo: Pedido,
+    fallbackIndex: number,
     novoStatus: StatusPedido
   ) {
-    const key = chavePedido(pedido, index);
+    const key = chavePedido(pedidoAlvo, fallbackIndex);
     setAtualizandoKey(key);
 
     try {
       setPedidos((prev) =>
         prev.map((item, idx) =>
-          idx === index ? { ...item, status: novoStatus } : item
+          chavePedido(item, idx) === key ? { ...item, status: novoStatus } : item
         )
       );
 
-      if (pedido.id) {
-        await atualizarStatusPedidoFirestore(
-          pedido.id,
-          novoStatus,
-          empresaAtiva
-        );
+      if (pedidoAlvo.id) {
+        await atualizarStatusPedidoFirestore(pedidoAlvo.id, novoStatus, empresaAtiva);
       }
     } catch (err) {
       console.error("[Painel] Erro ao atualizar status do pedido:", err);
@@ -464,9 +599,76 @@ export default function PainelPage() {
     }
   }
 
-  async function handleSelecionarArquivoRegiao(
-    e: React.ChangeEvent<HTMLInputElement>
-  ) {
+  // Ações da Planilha de Gastos
+  function limparFormularioGasto() {
+    setGastoItemInput("");
+    setGastoFornecedorInput("");
+    setGastoValorInput("");
+    setGastoDataInput(dataHojeISO());
+    setGastoEditandoId(null);
+  }
+
+  async function handleSalvarGasto(e: React.FormEvent) {
+    e.preventDefault();
+    const itemLimpo = textoLimpo(gastoItemInput);
+    const fornecedorLimpo = textoLimpo(gastoFornecedorInput);
+    const valorNumerico = parseFloat(gastoValorInput.replace(",", "."));
+    const dataLimpa = textoLimpo(gastoDataInput) || dataHojeISO();
+
+    if (!itemLimpo || isNaN(valorNumerico) || valorNumerico <= 0) {
+      return;
+    }
+
+    setSalvandoGasto(true);
+    try {
+      if (gastoEditandoId) {
+        await updateDoc(doc(db, "empresas", empresaAtiva, "gastos", gastoEditandoId), {
+          item: itemLimpo,
+          fornecedor: fornecedorLimpo || "Não informado",
+          valor: valorNumerico,
+          data: dataLimpa,
+        });
+      } else {
+        await addDoc(collection(db, "empresas", empresaAtiva, "gastos"), {
+          item: itemLimpo,
+          fornecedor: fornecedorLimpo || "Não informado",
+          valor: valorNumerico,
+          data: dataLimpa,
+          criadoEm: new Date().toISOString(),
+        });
+      }
+      limparFormularioGasto();
+    } catch (err) {
+      console.error("[Painel] Erro ao salvar gasto:", err);
+    } finally {
+      setSalvandoGasto(false);
+    }
+  }
+
+  function handleIniciarEdicaoGasto(gasto: GastoItem) {
+    setGastoEditandoId(gasto.id);
+    setGastoItemInput(gasto.item);
+    setGastoFornecedorInput(gasto.fornecedor === "Não informado" ? "" : gasto.fornecedor);
+    setGastoValorInput(String(gasto.valor.toFixed(2)).replace(".", ","));
+    setGastoDataInput(gasto.data);
+  }
+
+  async function handleExcluirGasto(id: string) {
+    if (typeof window !== "undefined") {
+      const confirmar = window.confirm("Deseja realmente excluir este lançamento de gasto?");
+      if (!confirmar) return;
+    }
+    try {
+      await deleteDoc(doc(db, "empresas", empresaAtiva, "gastos", id));
+      if (gastoEditandoId === id) {
+        limparFormularioGasto();
+      }
+    } catch (err) {
+      console.error("[Painel] Erro ao excluir gasto:", err);
+    }
+  }
+
+  async function handleSelecionarArquivoRegiao(e: React.ChangeEvent<HTMLInputElement>) {
     const arquivo = e.target.files?.[0];
     if (!arquivo) return;
 
@@ -475,8 +677,7 @@ export default function PainelPage() {
     if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) {
       setMensagemMapa({
         tipo: "erro",
-        texto:
-          "Entre na conta de uma unidade específica antes de enviar a imagem.",
+        texto: "Entre na conta de uma unidade específica antes de enviar a imagem.",
       });
       e.target.value = "";
       return;
@@ -517,15 +718,13 @@ export default function PainelPage() {
 
       setMensagemMapa({
         tipo: "sucesso",
-        texto:
-          "Imagem enviada ao Storage! Clique em 'Salvar Localização' para gravar na unidade.",
+        texto: "Imagem enviada! Clique em 'Salvar Localização' para aplicar na unidade.",
       });
     } catch (err) {
       console.error("[Painel] Erro ao enviar imagem da região:", err);
       setMensagemMapa({
         tipo: "erro",
-        texto:
-          "Falha ao enviar a imagem. Você também pode informar um caminho em /img/... ou URL.",
+        texto: "Falha ao enviar a imagem. Você também pode informar uma URL válida.",
       });
     } finally {
       setEnviandoImagem(false);
@@ -540,8 +739,7 @@ export default function PainelPage() {
     if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) {
       setMensagemMapa({
         tipo: "erro",
-        texto:
-          "Entre com a conta de uma unidade específica para salvar a localização no Firestore.",
+        texto: "Entre com a conta de uma unidade específica para salvar a localização.",
       });
       return;
     }
@@ -582,7 +780,7 @@ export default function PainelPage() {
         texto: `Localização da unidade (${empresaAtiva}) salva com sucesso!`,
       });
     } catch (err) {
-      console.error("[Painel] Erro ao salvar localização no Firestore:", err);
+      console.error("[Painel] Erro ao salvar localização:", err);
       setMensagemMapa({
         tipo: "erro",
         texto: "Não foi possível salvar a localização. Tente novamente.",
@@ -596,7 +794,7 @@ export default function PainelPage() {
     try {
       await sairUsuarioAuth();
     } catch (err) {
-      console.error("[Painel] Erro ao encerrar sessão no Firebase Auth:", err);
+      console.error("[Painel] Erro ao encerrar sessão:", err);
     } finally {
       if (typeof window !== "undefined") {
         window.localStorage.removeItem("logado");
@@ -615,618 +813,1004 @@ export default function PainelPage() {
     [pedidos]
   );
 
+  const pedidosPendentesCount = useMemo(
+    () => pedidos.filter((p) => p.status === "Pendente").length,
+    [pedidos]
+  );
+
+  const pedidosFiltrados = useMemo(() => {
+    if (filtroStatus === "Todos") return pedidos;
+    return pedidos.filter((p) => p.status === filtroStatus);
+  }, [pedidos, filtroStatus]);
+
+  // Separação dos pedidos entre Hoje e Histórico por dia (ocultável)
+  const { pedidosDeHoje, gruposDiasPassados } = useMemo(() => {
+    const hojeISO = dataHojeISO();
+    const hojeLista: Array<{ pedido: Pedido; dataObj: Date | null }> = [];
+    const mapaPassados = new Map<
+      string,
+      {
+        chaveISO: string;
+        labelDia: string;
+        itens: Array<{ pedido: Pedido; dataObj: Date | null }>;
+        faturamentoDia: number;
+      }
+    >();
+
+    pedidosFiltrados.forEach((pedido) => {
+      const pExtra = pedido as Pedido & { data?: unknown; timestamp?: unknown };
+      const dataObj =
+        converterParaDate(pedido.criadoEm) ||
+        converterParaDate(pExtra.data) ||
+        converterParaDate(pExtra.timestamp);
+
+      const chaveDia = dataObj ? obterChaveDiaISO(dataObj) : "sem-data";
+
+      if (chaveDia === hojeISO) {
+        hojeLista.push({ pedido, dataObj });
+      } else {
+        const grupoExistente = mapaPassados.get(chaveDia);
+        const valorPedido = pedido.status !== "Cancelado" ? Number(pedido.valor) || 0 : 0;
+
+        if (grupoExistente) {
+          grupoExistente.itens.push({ pedido, dataObj });
+          grupoExistente.faturamentoDia += valorPedido;
+        } else {
+          mapaPassados.set(chaveDia, {
+            chaveISO: chaveDia,
+            labelDia: formatarDiaCurto(chaveDia),
+            itens: [{ pedido, dataObj }],
+            faturamentoDia: valorPedido,
+          });
+        }
+      }
+    });
+
+    const gruposOrdenados = Array.from(mapaPassados.values()).sort((a, b) => {
+      if (a.chaveISO === "sem-data") return 1;
+      if (b.chaveISO === "sem-data") return -1;
+      return b.chaveISO.localeCompare(a.chaveISO);
+    });
+
+    return {
+      pedidosDeHoje: hojeLista,
+      gruposDiasPassados: gruposOrdenados,
+    };
+  }, [pedidosFiltrados]);
+
+  // Cálculos da Planilha de Gastos
+  const mesesDisponiveisGastos = useMemo(() => {
+    const setMeses = new Set<string>();
+    gastos.forEach((g) => {
+      if (g.data && g.data.length >= 7) {
+        setMeses.add(g.data.slice(0, 7)); // YYYY-MM
+      }
+    });
+    return Array.from(setMeses).sort((a, b) => b.localeCompare(a));
+  }, [gastos]);
+
+  const gastosFiltrados = useMemo(() => {
+    if (filtroMesGasto === "todos") return gastos;
+    return gastos.filter((g) => g.data.startsWith(filtroMesGasto));
+  }, [gastos, filtroMesGasto]);
+
+  const somaTotalGastos = useMemo(
+    () => gastosFiltrados.reduce((acc, g) => acc + (Number(g.valor) || 0), 0),
+    [gastosFiltrados]
+  );
+
   const queryEmpresa =
     empresaAtiva && empresaAtiva !== EMPRESA_PADRAO
       ? `?empresa=${encodeURIComponent(empresaAtiva)}`
       : "";
 
-  const whatsappHref = `https://wa.me/${configLoja.whatsapp}`;
+  const MENU_SECOES = [
+    {
+      grupo: "Operação Diária",
+      itens: [
+        {
+          id: "pedidos" as AbaPainel,
+          label: "Pedidos ao Vivo",
+          icon: ClipboardList,
+          badge: pedidosPendentesCount > 0 ? String(pedidosPendentesCount) : undefined,
+        },
+        {
+          id: "gastos" as AbaPainel,
+          label: "Controle de Gastos",
+          icon: Receipt,
+        },
+      ],
+    },
+    {
+      grupo: "Catálogo & Cardápio",
+      itens: [
+        {
+          id: "produtos" as AbaPainel,
+          label: "Produtos e Preços",
+          icon: UtensilsCrossed,
+        },
+      ],
+    },
+    {
+      grupo: "Configurações da Unidade",
+      itens: [
+        {
+          id: "mapa" as AbaPainel,
+          label: "Localização e Mapa",
+          icon: MapPin,
+        },
+        {
+          id: "assinatura" as AbaPainel,
+          label: "Plano e Assinatura",
+          icon: CreditCard,
+          badge: assinaturaUnidade.ativa ? undefined : "Pendente",
+        },
+      ],
+    },
+  ];
 
   if (!autorizado) {
     return null;
   }
 
-  return (
-    <div
-      className="min-h-screen bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
-      style={{ backgroundImage: "url('/img/fundo-bokeh-claro.jpg')" }}
-    >
-      <header className="flex flex-col items-center justify-between gap-4 px-6 py-5 md:flex-row md:px-10">
-        <h2 className="font-display text-4xl uppercase tracking-[2px] leading-none text-[#b22222] md:text-[3.5rem]">
-          {configLoja.nomeLoja}
-        </h2>
+  const toggleDiaPassado = (chaveISO: string) => {
+    setDiasExpandidos((prev) => ({
+      ...prev,
+      [chaveISO]: !prev[chaveISO],
+    }));
+  };
 
-        <nav>
-          <ul className="m-0 flex list-none flex-wrap items-center justify-center gap-6 p-0 md:gap-[30px]">
-            <li>
-              <Link
-                href={`/${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+  const renderTabelaPedidos = (
+    lista: Array<{ pedido: Pedido; dataObj: Date | null }>,
+    prefixoKey: string
+  ) => (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[880px] border-collapse text-left text-sm">
+        <thead>
+          <tr className="border-b border-gray-200 bg-gray-50/80 text-xs font-bold uppercase tracking-wider text-gray-600">
+            <th className="px-5 py-3.5">Data / Hora</th>
+            <th className="px-5 py-3.5">Cliente</th>
+            <th className="px-5 py-3.5">Contato / Endereço</th>
+            <th className="px-5 py-3.5">Itens do Pedido</th>
+            <th className="px-5 py-3.5">Pagamento</th>
+            <th className="px-5 py-3.5">Valor</th>
+            <th className="px-5 py-3.5">Status</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100">
+          {lista.map(({ pedido, dataObj }, index) => {
+            const key = `${prefixoKey}-${chavePedido(pedido, index)}`;
+            const diaFormatado = dataObj ? formatarDiaCurto(obterChaveDiaISO(dataObj)) : "-";
+            const horaFormatada = formatarHora(dataObj);
+
+            return (
+              <tr
+                key={key}
+                className="align-top transition-colors hover:bg-amber-50/30"
               >
-                Cardápio
-              </Link>
-            </li>
-            <li>
-              <Link
-                href={`/bebidas${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
-              >
-                Bebidas
-              </Link>
-            </li>
-            <li>
-              <Link
-                href={`/carrinho${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
-              >
-                Carrinho{totalItens > 0 ? ` (${totalItens})` : ""}
-              </Link>
-            </li>
+                <td className="whitespace-nowrap px-5 py-4 text-xs">
+                  <div className="font-bold text-gray-800">{diaFormatado}</div>
+                  {horaFormatada && (
+                    <div className="text-gray-500">{horaFormatada}</div>
+                  )}
+                </td>
+
+                <td className="px-5 py-4">
+                  <div className="font-semibold text-gray-900">{pedido.nome}</div>
+                  {pedido.email && (
+                    <div className="text-xs text-gray-500">{pedido.email}</div>
+                  )}
+                </td>
+
+                <td className="px-5 py-4 text-xs text-gray-600">
+                  <div className="font-semibold text-gray-800">{pedido.numero}</div>
+                  <div className="mt-0.5 max-w-[220px] whitespace-pre-line">
+                    {pedido.endereco}
+                  </div>
+                </td>
+
+                <td className="px-5 py-4 text-xs text-gray-800">
+                  <pre className="whitespace-pre-wrap font-sans leading-relaxed">
+                    {obterTextoItens(pedido)}
+                  </pre>
+                </td>
+
+                <td className="px-5 py-4 text-xs font-medium text-gray-700">
+                  {pedido.pagamento || "-"}
+                </td>
+
+                <td className="px-5 py-4 font-bold text-gray-900">
+                  R$ {(Number(pedido.valor) || 0).toFixed(2).replace(".", ",")}
+                </td>
+
+                <td className="px-5 py-4">
+                  <select
+                    value={pedido.status}
+                    disabled={atualizandoKey === chavePedido(pedido, index)}
+                    onChange={(e) =>
+                      handleAlterarStatus(
+                        pedido,
+                        index,
+                        e.target.value as StatusPedido
+                      )
+                    }
+                    className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-bold outline-none transition-opacity disabled:opacity-50 ${obterBadgeStatus(
+                      pedido.status
+                    )}`}
+                  >
+                    {STATUS_OPCOES.map((st) => (
+                      <option
+                        key={st}
+                        value={st}
+                        className="bg-white text-gray-900"
+                      >
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+
+const renderSidebarConteudo = () => (
+    <div className="flex h-full max-h-screen flex-col bg-[#1c1111] text-white">
+      {/* 1. Topo Fixo da Sidebar */}
+      <div className="shrink-0 border-b border-white/10 px-5 py-4">
+        <div className="flex items-center justify-between">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#d4af37]">
+              Rota do Pedido
+            </span>
+            <h2 className="mt-0.5 truncate font-display text-xl uppercase tracking-wide text-white">
+              {configLoja.nomeLoja}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMenuMobileAberto(false)}
+            className="rounded-lg p-1.5 text-white/70 hover:bg-white/10 md:hidden"
+            aria-label="Fechar menu"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="mt-2.5 flex items-center gap-2 rounded-lg bg-white/5 px-3 py-1.5 text-xs text-gray-300">
+          <Building2 className="h-3.5 w-3.5 shrink-0 text-[#d4af37]" />
+          <span className="truncate font-medium">ID: {empresaAtiva}</span>
+        </div>
+      </div>
+
+      {/* 2. Meio Rolável (overflow-y-auto + min-h-0 evita empurrar o rodapé para fora) */}
+      <nav className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        {MENU_SECOES.map((secao) => (
+          <div key={secao.grupo}>
+            <p className="mb-1.5 px-3 text-[11px] font-bold uppercase tracking-wider text-gray-400">
+              {secao.grupo}
+            </p>
+            <ul className="space-y-1">
+              {secao.itens.map((item) => {
+                const Icone = item.icon;
+                const ativo = abaAtiva === item.id;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAbaAtiva(item.id);
+                        setMenuMobileAberto(false);
+                      }}
+                      className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium transition-all ${
+                        ativo
+                          ? "bg-[#b22222] text-white shadow-sm ring-1 ring-[#d4af37]/60"
+                          : "text-gray-300 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <Icone
+                          className={`h-4 w-4 shrink-0 ${
+                            ativo ? "text-[#ffd75e]" : "text-gray-400"
+                          }`}
+                        />
+                        {item.label}
+                      </span>
+                      {item.badge && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            ativo
+                              ? "bg-[#ffd75e] text-[#1c1111]"
+                              : "bg-[#d4af37]/20 text-[#ffd75e]"
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+
+        <div>
+          <p className="mb-1.5 px-3 text-[11px] font-bold uppercase tracking-wider text-gray-400">
+            Análises & Vitrine
+          </p>
+          <ul className="space-y-1">
             <li>
               <Link
                 href={`/dashboard${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className="flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-gray-300 no-underline transition-all hover:bg-white/10 hover:text-white"
               >
-                Dashboard
+                <span className="flex items-center gap-3">
+                  <BarChart3 className="h-4 w-4 shrink-0 text-gray-400" />
+                  Dashboard Executivo
+                </span>
               </Link>
             </li>
             <li>
               <Link
-                href={`/painel${queryEmpresa}`}
-                className="font-semibold text-[#d4af37] underline underline-offset-4"
+                href={`/${queryEmpresa}`}
+                target="_blank"
+                className="flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-gray-300 no-underline transition-all hover:bg-white/10 hover:text-white"
               >
-                Painel
+                <span className="flex items-center gap-3">
+                  <ExternalLink className="h-4 w-4 shrink-0 text-gray-400" />
+                  Abrir Cardápio Público
+                </span>
               </Link>
             </li>
           </ul>
-        </nav>
-      </header>
+        </div>
+      </nav>
 
-      <a
-        href={whatsappHref}
-        target="_blank"
-        rel="noreferrer"
-        aria-label="Falar no WhatsApp"
-        className="group fixed bottom-5 right-5 z-[9999]"
-      >
-        <img
-          src="/img/icone-whatsapp.webp"
-          alt="WhatsApp"
-          className="h-auto w-[55px] rounded-full shadow-[0_4px_12px_rgba(0,0,0,0.25)] transition-transform duration-300 group-hover:scale-110"
-        />
-      </a>
+      {/* 3. Rodapé Sempre Visível na Base da Tela */}
+      <div className="shrink-0 border-t border-white/10 bg-[#160d0d] p-3.5">
+        {usuarioEmail && (
+          <p className="mb-2.5 truncate px-2 text-xs text-gray-400" title={usuarioEmail}>
+            {usuarioEmail}
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={handleSair}
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-gray-200 transition-colors hover:border-red-500/50 hover:bg-red-950/60 hover:text-white"
+        >
+          <LogOut className="h-4 w-4" />
+          Encerrar Sessão
+        </button>
+      </div>
+    </div>
+  );
 
-      <main className="mx-auto max-w-[1250px] px-5 py-10">
-        <div className="mb-8 flex flex-col items-center justify-between gap-4 md:flex-row">
-          <div>
-            <h1 className="text-center font-display text-4xl uppercase tracking-[3px] text-[#b22222] md:text-left md:text-5xl">
-              {abaAtiva === "pedidos"
-                ? "PAINEL DE PEDIDOS"
-                : abaAtiva === "produtos"
-                  ? "GERENCIAR PRODUTOS"
-                  : "LOCALIZAÇÃO E MAPA"}
-            </h1>
+  return (
+    <div className="flex min-h-screen bg-[#f6f4ef] font-sans text-[#2c2c2c]">
+      <aside className="hidden w-64 shrink-0 md:block">
+        <div className="sticky top-0 h-screen">{renderSidebarConteudo()}</div>
+      </aside>
 
-            <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs md:justify-start">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d4af37] bg-[#fff8e1] px-3 py-1 font-bold text-[#7c1d1d]">
-                <Building2 className="h-3.5 w-3.5 text-[#b22222]" />
-                Empresa: {empresaAtiva}
-              </span>
-              {usuarioEmail && (
-                <span className="rounded-full bg-white/85 px-3 py-1 font-medium text-[#555555]">
-                  {usuarioEmail}
-                </span>
-              )}
-              <span
-                className={`rounded-full border px-3 py-1 font-bold ${
-                  assinaturaUnidade.ativa
-                    ? "border-green-700/30 bg-green-100 text-green-900"
-                    : "border-[#d4af37] bg-white/90 text-[#7c1d1d]"
-                }`}
-              >
-                Assinatura (R${" "}
-                {assinaturaUnidade.valorMensal.toFixed(2).replace(".", ",")}/mês):{" "}
-                {assinaturaUnidade.ativa ? "Ativa" : "Pendente"}
-              </span>
+      {menuMobileAberto && (
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <div
+            className="fixed inset-0 bg-black/60"
+            onClick={() => setMenuMobileAberto(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw]">
+            {renderSidebarConteudo()}
+          </aside>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-4 border-b border-[#e6dcc3] bg-white px-5 py-3.5 shadow-xs md:px-8">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMenuMobileAberto(true)}
+              className="rounded-lg border border-gray-200 p-2 text-[#2c2c2c] hover:bg-gray-50 md:hidden"
+              aria-label="Abrir menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+
+            <div>
+              <h1 className="font-display text-2xl uppercase tracking-wide text-[#b22222] md:text-3xl">
+                {abaAtiva === "pedidos"
+                  ? "Pedidos ao Vivo"
+                  : abaAtiva === "gastos"
+                    ? "Controle de Gastos"
+                    : abaAtiva === "produtos"
+                      ? "Produtos e Cardápio"
+                      : abaAtiva === "mapa"
+                        ? "Localização e Área de Entrega"
+                        : "Plano e Assinatura"}
+              </h1>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              disabled={iniciandoCheckout}
-              onClick={handleAssinarUnidade}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 border-[#d4af37] bg-[#b22222] px-4 py-2 text-xs font-bold uppercase text-white transition-colors hover:bg-[#8b1a1a] disabled:opacity-60"
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span
+              className={`hidden items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold sm:inline-flex ${
+                assinaturaUnidade.ativa
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-amber-300 bg-amber-50 text-amber-900"
+              }`}
             >
-              <CreditCard className="h-4 w-4" />
-              {iniciandoCheckout
-                ? "Abrindo Stripe..."
-                : assinaturaUnidade.ativa
-                  ? "Assinatura Ativa (R$ 78/mês)"
-                  : "Assinar R$ 78/mês"}
-            </button>
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {assinaturaUnidade.ativa ? "Unidade Ativa" : "Assinatura Pendente"}
+            </span>
 
             <button
               type="button"
               onClick={handleCopiarLinkLoja}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 border-[#d4af37] bg-[#fff8e1] px-4 py-2 text-xs font-bold uppercase text-[#7c1d1d] transition-colors hover:bg-[#ffefc2]"
+              className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#d4af37] bg-[#fff8e1] px-3.5 py-2 text-xs font-bold text-[#7c1d1d] transition-colors hover:bg-[#ffefc2]"
             >
               {linkCopiado ? (
                 <>
-                  <Check className="h-4 w-4 text-green-700" />
-                  Link Copiado!
+                  <Check className="h-4 w-4 text-emerald-700" />
+                  Link Copiado
                 </>
               ) : (
                 <>
                   <Copy className="h-4 w-4" />
-                  Link da Loja
+                  Copiar Link de Vendas
                 </>
               )}
             </button>
-
-            <Link
-              href={`/dashboard${queryEmpresa}`}
-              className="inline-flex items-center gap-2 rounded-[25px] border-2 border-[#d4af37] bg-[#fff8e1] px-4 py-2 text-xs font-bold uppercase text-[#b22222] no-underline transition-colors hover:bg-[#ffefc2]"
-            >
-              <BarChart3 className="h-4 w-4" />
-              Dashboard
-            </Link>
-
-            {abaAtiva === "pedidos" && (
-              <button
-                type="button"
-                onClick={handleAtualizar}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 border-[#d4af37] bg-white px-4 py-2 text-xs font-bold uppercase text-[#b22222] transition-colors hover:bg-[#fff8e1]"
-              >
-                <RefreshCw className="h-4 w-4" />
-                Atualizar
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleSair}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 border-[#d4af37] bg-[#c1272d] px-4 py-2 text-xs font-bold uppercase text-white transition-colors hover:bg-[#8b1a1a]"
-            >
-              <LogOut className="h-4 w-4" />
-              Sair
-            </button>
           </div>
-        </div>
+        </header>
 
-        {avisoAssinatura && (
-          <div
-            role="status"
-            className={`mb-6 rounded-[20px] border px-5 py-3.5 text-sm font-semibold ${
-              avisoAssinatura.tipo === "sucesso"
-                ? "border-green-600/30 bg-green-50 text-green-800"
-                : avisoAssinatura.tipo === "alerta"
-                  ? "border-[#d4af37] bg-[#fff8e1] text-[#7c1d1d]"
-                  : "border-red-600/30 bg-red-50 text-red-800"
-            }`}
-          >
-            {avisoAssinatura.texto}
-          </div>
-        )}
-
-        {/* Alternância entre Pedidos, Produtos e Localização */}
-        <div className="mb-8 flex flex-wrap items-center justify-center gap-3 md:justify-start">
-          <button
-            type="button"
-            onClick={() => setAbaAtiva("pedidos")}
-            className={`inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition-all ${
-              abaAtiva === "pedidos"
-                ? "border-[#d4af37] bg-[#b22222] text-white shadow-[0_6px_15px_rgba(0,0,0,0.2)]"
-                : "border-[#d4af37] bg-white text-[#b22222] hover:bg-[#fff8e1]"
-            }`}
-          >
-            <ClipboardList className="h-4 w-4" />
-            Pedidos ({pedidos.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAbaAtiva("produtos")}
-            className={`inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition-all ${
-              abaAtiva === "produtos"
-                ? "border-[#d4af37] bg-[#b22222] text-white shadow-[0_6px_15px_rgba(0,0,0,0.2)]"
-                : "border-[#d4af37] bg-white text-[#b22222] hover:bg-[#fff8e1]"
-            }`}
-          >
-            <UtensilsCrossed className="h-4 w-4" />
-            Editar Produtos
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAbaAtiva("mapa")}
-            className={`inline-flex cursor-pointer items-center gap-2 rounded-[25px] border-2 px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition-all ${
-              abaAtiva === "mapa"
-                ? "border-[#d4af37] bg-[#b22222] text-white shadow-[0_6px_15px_rgba(0,0,0,0.2)]"
-                : "border-[#d4af37] bg-white text-[#b22222] hover:bg-[#fff8e1]"
-            }`}
-          >
-            <MapPin className="h-4 w-4" />
-            Localização / Mapa
-          </button>
-        </div>
-
-        {abaAtiva === "pedidos" ? (
-          <>
-            <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-2">
-              <div className="rounded-[30px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)]">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#666666]">
-                  Total de Pedidos ({empresaAtiva})
-                </p>
-                <p className="mt-1 font-display text-4xl text-[#b22222]">
-                  {pedidos.length}
-                </p>
-              </div>
-
-              <div className="rounded-[30px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)]">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#666666]">
-                  Faturamento (excl. Cancelados)
-                </p>
-                <p className="mt-1 font-display text-4xl text-[#b22222]">
-                  R$ {faturamentoTotal.toFixed(2)}
-                </p>
-              </div>
+        <main className="mx-auto w-full max-w-[1250px] flex-1 px-5 py-8 md:px-8">
+          {avisoAssinatura && (
+            <div
+              role="status"
+              className={`mb-6 rounded-2xl border px-5 py-3.5 text-sm font-medium ${
+                avisoAssinatura.tipo === "sucesso"
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                  : avisoAssinatura.tipo === "alerta"
+                    ? "border-amber-300 bg-amber-50 text-amber-900"
+                    : "border-red-300 bg-red-50 text-red-900"
+              }`}
+            >
+              {avisoAssinatura.texto}
             </div>
+          )}
 
-            <section className="rounded-[35px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)]">
-              {pedidos.length === 0 ? (
-                <div className="py-10 text-center">
-                  <h2 className="font-display text-3xl uppercase text-[#b22222]">
-                    Nenhum pedido registrado para {empresaAtiva}
-                  </h2>
-                  <p className="mt-2 text-sm text-[#555555]">
-                    Assim que novos pedidos forem finalizados para esta empresa,
-                    eles aparecerão aqui.
+          {/* ABA 1: PEDIDOS AO VIVO + HISTÓRICO POR DIA */}
+          {abaAtiva === "pedidos" && (
+            <>
+              <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-2xl border border-[#e6dcc3] bg-white p-5 shadow-xs">
+                  <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                    Pedidos Totais
+                  </p>
+                  <p className="mt-1 font-display text-3xl text-[#2c2c2c]">
+                    {pedidos.length}
                   </p>
                 </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[820px] border-collapse text-left text-sm">
-                    <thead>
-                      <tr className="border-b-2 border-[#d4af37] font-display text-xl uppercase tracking-wide text-[#b22222]">
-                        <th className="px-3 py-3">Cliente</th>
-                        <th className="px-3 py-3">Contato / Endereço</th>
-                        <th className="px-3 py-3">Pedido</th>
-                        <th className="px-3 py-3">Pagamento</th>
-                        <th className="px-3 py-3">Valor</th>
-                        <th className="px-3 py-3">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#f0e6c8]">
-                      {pedidos.map((pedido, index) => {
-                        const key = chavePedido(pedido, index);
-                        return (
-                          <tr
-                            key={key}
-                            className="align-top hover:bg-[#fffdf7]"
-                          >
-                            <td className="px-3 py-4">
-                              <div className="font-bold text-[#2c2c2c]">
-                                {pedido.nome}
-                              </div>
-                              {pedido.email && (
-                                <div className="text-xs text-[#666666]">
-                                  {pedido.email}
-                                </div>
-                              )}
-                            </td>
 
-                            <td className="px-3 py-4 text-xs text-[#444444]">
-                              <div className="font-semibold">
-                                {pedido.numero}
-                              </div>
-                              <div className="mt-0.5 max-w-[220px] whitespace-pre-line">
-                                {pedido.endereco}
-                              </div>
-                            </td>
-
-                            <td className="px-3 py-4 text-xs text-[#2c2c2c]">
-                              <pre className="whitespace-pre-wrap font-sans leading-relaxed">
-                                {pedido.pedido}
-                              </pre>
-                            </td>
-
-                            <td className="px-3 py-4 font-semibold text-[#555555]">
-                              {pedido.pagamento}
-                            </td>
-
-                            <td className="px-3 py-4 font-bold text-[#b22222]">
-                              R$ {(Number(pedido.valor) || 0).toFixed(2)}
-                            </td>
-
-                            <td className="px-3 py-4">
-                              <select
-                                aria-label={`Status do pedido de ${pedido.nome}`}
-                                value={pedido.status}
-                                disabled={atualizandoKey === key}
-                                onChange={(e) =>
-                                  handleAlterarStatus(
-                                    index,
-                                    pedido,
-                                    e.target.value as StatusPedido
-                                  )
-                                }
-                                style={obterEstiloStatus(pedido.status)}
-                                className="cursor-pointer rounded-[12px] border-2 border-[#2c2c2c]/20 px-3 py-1.5 text-xs font-bold outline-none disabled:opacity-60"
-                              >
-                                {STATUS_OPCOES.map((statusOpcao) => (
-                                  <option
-                                    key={statusOpcao}
-                                    value={statusOpcao}
-                                    className="bg-white text-black"
-                                  >
-                                    {statusOpcao}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-5 shadow-xs">
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                    Aguardando Preparo
+                  </p>
+                  <p className="mt-1 font-display text-3xl text-[#b22222]">
+                    {pedidosPendentesCount}
+                  </p>
                 </div>
-              )}
-            </section>
-          </>
-        ) : abaAtiva === "produtos" ? (
-          <EditorProdutosLoja empresaId={empresaAtiva} />
-        ) : (
-          <section className="rounded-[35px] bg-white p-6 shadow-[inset_0_0_0_4px_#d4af37,0_10px_25px_rgba(0,0,0,0.18)] md:p-8">
-            <h2 className="mb-2 font-display text-3xl uppercase text-[#b22222]">
-              Configurar Localização — {configLoja.nomeLoja}
-            </h2>
-            <p className="mb-6 text-sm text-[#555555]">
-              Esses dados definem a imagem central da região e o link do Google
-              Maps na página principal da unidade <strong>{empresaAtiva}</strong>.
-            </p>
 
-            <form onSubmit={handleSalvarMapa} className="space-y-5">
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="regiaoTitulo"
-                    className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#555555]"
+                <div className="rounded-2xl border border-[#e6dcc3] bg-white p-5 shadow-xs">
+                  <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                    Faturamento Válido
+                  </p>
+                  <p className="mt-1 font-display text-3xl text-emerald-700">
+                    R$ {faturamentoTotal.toFixed(2).replace(".", ",")}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#e6dcc3] bg-white p-5 shadow-xs">
+                  <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                    Saldo Líquido (Vendas - Gastos)
+                  </p>
+                  <p
+                    className={`mt-1 font-display text-3xl ${
+                      faturamentoTotal - somaTotalGastos >= 0
+                        ? "text-emerald-700"
+                        : "text-red-600"
+                    }`}
                   >
-                    Bairro / Região (opcional)
+                    R${" "}
+                    {(faturamentoTotal - somaTotalGastos)
+                      .toFixed(2)
+                      .replace(".", ",")}
+                  </p>
+                </div>
+              </div>
+
+              {/* Bloco Principal: Pedidos de Hoje */}
+              <section className="rounded-2xl border border-[#e6dcc3] bg-white shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-6 py-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="mr-2 inline-flex items-center gap-1.5 rounded-lg bg-[#fff8e1] px-2.5 py-1 text-xs font-bold text-[#7c1d1d]">
+                      <Calendar className="h-3.5 w-3.5" />
+                      Hoje ({formatarDiaCurto(dataHojeISO())}) — {pedidosDeHoje.length}{" "}
+                      {pedidosDeHoje.length === 1 ? "pedido" : "pedidos"}
+                    </span>
+
+                    {(["Todos", ...STATUS_OPCOES] as const).map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => setFiltroStatus(status)}
+                        className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          filtroStatus === status
+                            ? "bg-[#b22222] text-white"
+                            : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                        }`}
+                      >
+                        {status}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAtualizar}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-semibold text-gray-700 transition-colors hover:bg-gray-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Sincronizar Agora
+                  </button>
+                </div>
+
+                {pedidosDeHoje.length === 0 ? (
+                  <div className="px-6 py-10 text-center">
+                    <h2 className="font-display text-xl uppercase text-[#b22222]">
+                      Nenhum pedido hoje com este filtro
+                    </h2>
+                    <p className="mt-1 text-sm text-gray-500">
+                      Os novos pedidos de hoje aparecerão aqui automaticamente. Consulte dias
+                      anteriores logo abaixo.
+                    </p>
+                  </div>
+                ) : (
+                  renderTabelaPedidos(pedidosDeHoje, "hoje")
+                )}
+              </section>
+
+              {/* Histórico Recolhido por Dia Passado */}
+              {gruposDiasPassados.length > 0 && (
+                <section className="mt-8">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h2 className="font-display text-xl uppercase tracking-wide text-[#2c2c2c]">
+                      Histórico de Dias Anteriores ({gruposDiasPassados.length})
+                    </h2>
+                    <span className="text-xs text-gray-500">
+                      Clique em uma data para expandir os pedidos
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    {gruposDiasPassados.map((grupo) => {
+                      const aberto = Boolean(diasExpandidos[grupo.chaveISO]);
+                      return (
+                        <div
+                          key={grupo.chaveISO}
+                          className="overflow-hidden rounded-2xl border border-[#e6dcc3] bg-white shadow-xs"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => toggleDiaPassado(grupo.chaveISO)}
+                            className="flex w-full cursor-pointer items-center justify-between px-6 py-4 text-left transition-colors hover:bg-amber-50/40"
+                          >
+                            <div className="flex items-center gap-3">
+                              {aberto ? (
+                                <ChevronDown className="h-4 w-4 text-[#b22222]" />
+                              ) : (
+                                <ChevronRight className="h-4 w-4 text-gray-500" />
+                              )}
+                              <span className="font-bold text-gray-900">
+                                Dia {grupo.labelDia}
+                              </span>
+                              <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-700">
+                                {grupo.itens.length}{" "}
+                                {grupo.itens.length === 1 ? "pedido" : "pedidos"}
+                              </span>
+                            </div>
+
+                            <span className="text-sm font-bold text-emerald-700">
+                              R$ {grupo.faturamentoDia.toFixed(2).replace(".", ",")}
+                            </span>
+                          </button>
+
+                          {aberto && (
+                            <div className="border-t border-gray-100">
+                              {renderTabelaPedidos(grupo.itens, grupo.chaveISO)}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+
+          {/* ABA 2: PLANILHA DE CONTROLE DE GASTOS */}
+          {abaAtiva === "gastos" && (
+            <div className="space-y-6">
+              {/* Formulário de Lançamento / Edição */}
+              <section className="rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
+                <div className="mb-4 flex items-center justify-between">
+                  <div>
+                    <h2 className="font-display text-2xl uppercase text-[#b22222]">
+                      {gastoEditandoId ? "Editar Lançamento de Gasto" : "Novo Lançamento de Gasto"}
+                    </h2>
+                    <p className="text-xs text-gray-500">
+                      Registre compras de insumos, embalagens, taxas ou despesas operacionais da unidade.
+                    </p>
+                  </div>
+                  {gastoEditandoId && (
+                    <button
+                      type="button"
+                      onClick={limparFormularioGasto}
+                      className="cursor-pointer rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-600 hover:bg-gray-100"
+                    >
+                      Cancelar Edição
+                    </button>
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleSalvarGasto}
+                  className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5"
+                >
+                  <div className="lg:col-span-2">
+                    <label className="mb-1 block text-xs font-bold uppercase text-gray-700">
+                      Item / Descrição *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={gastoItemInput}
+                      onChange={(e) => setGastoItemInput(e.target.value)}
+                      placeholder="Ex.: 10kg Queijo Mussarela, Caixas de Pizza..."
+                      className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#b22222]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-bold uppercase text-gray-700">
+                      Fornecedor
+                    </label>
+                    <input
+                      type="text"
+                      value={gastoFornecedorInput}
+                      onChange={(e) => setGastoFornecedorInput(e.target.value)}
+                      placeholder="Ex.: Atacadão, Embalagens Sul"
+                      className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#b22222]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-bold uppercase text-gray-700">
+                      Valor (R$) *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      inputMode="decimal"
+                      value={gastoValorInput}
+                      onChange={(e) => setGastoValorInput(e.target.value)}
+                      placeholder="0,00"
+                      className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#b22222]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-bold uppercase text-gray-700">
+                      Data *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={gastoDataInput}
+                      onChange={(e) => setGastoDataInput(e.target.value)}
+                      className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#b22222]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 lg:col-span-5 flex justify-end pt-1">
+                    <button
+                      type="submit"
+                      disabled={salvandoGasto}
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#b22222] px-6 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#8b1a1a] disabled:opacity-50"
+                    >
+                      <Plus className="h-4 w-4" />
+                      {salvandoGasto
+                        ? "Salvando..."
+                        : gastoEditandoId
+                          ? "Salvar Alterações"
+                          : "Adicionar à Planilha"}
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              {/* Tabela Planilha de Gastos */}
+              <section className="rounded-2xl border border-[#e6dcc3] bg-white shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-6 py-4">
+                  <div className="flex items-center gap-3">
+                    <h3 className="font-display text-xl uppercase text-[#2c2c2c]">
+                      Planilha de Despesas ({gastosFiltrados.length})
+                    </h3>
+                    {mesesDisponiveisGastos.length > 0 && (
+                      <select
+                        value={filtroMesGasto}
+                        onChange={(e) => setFiltroMesGasto(e.target.value)}
+                        className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-semibold text-gray-700 outline-none"
+                      >
+                        <option value="todos">Todos os meses</option>
+                        {mesesDisponiveisGastos.map((mes) => {
+                          const [ano, m] = mes.split("-");
+                          return (
+                            <option key={mes} value={mes}>
+                              {m}/{ano}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-900">
+                    Soma Total: R$ {somaTotalGastos.toFixed(2).replace(".", ",")}
+                  </div>
+                </div>
+
+                {gastosFiltrados.length === 0 ? (
+                  <div className="px-6 py-12 text-center">
+                    <p className="font-display text-xl uppercase text-[#b22222]">
+                      Nenhum gasto lançado neste período
+                    </p>
+                    <p className="mt-1 text-sm text-gray-500">
+                      Utilize o formulário acima para registrar a primeira despesa da unidade.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-gray-200 bg-gray-50/80 text-xs font-bold uppercase tracking-wider text-gray-600">
+                          <th className="px-5 py-3.5">Data</th>
+                          <th className="px-5 py-3.5">Item</th>
+                          <th className="px-5 py-3.5">Fornecedor</th>
+                          <th className="px-5 py-3.5">Valor</th>
+                          <th className="px-5 py-3.5 text-right">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {gastosFiltrados.map((gasto) => {
+                          const [ano, mes, dia] = gasto.data.split("-");
+                          const dataFormatada =
+                            ano && mes && dia ? `${dia}/${mes}/${ano}` : gasto.data;
+
+                          return (
+                            <tr
+                              key={gasto.id}
+                              className={`transition-colors hover:bg-amber-50/30 ${
+                                gastoEditandoId === gasto.id ? "bg-amber-50" : ""
+                              }`}
+                            >
+                              <td className="whitespace-nowrap px-5 py-3.5 text-xs font-semibold text-gray-700">
+                                {dataFormatada}
+                              </td>
+                              <td className="px-5 py-3.5 font-semibold text-gray-900">
+                                {gasto.item}
+                              </td>
+                              <td className="px-5 py-3.5 text-xs text-gray-600">
+                                {gasto.fornecedor || "-"}
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-3.5 font-bold text-red-700">
+                                R$ {gasto.valor.toFixed(2).replace(".", ",")}
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleIniciarEdicaoGasto(gasto)}
+                                    title="Editar lançamento"
+                                    className="cursor-pointer rounded-lg border border-gray-200 p-1.5 text-gray-600 transition-colors hover:border-[#d4af37] hover:bg-[#fff8e1] hover:text-[#7c1d1d]"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleExcluirGasto(gasto.id)}
+                                    title="Excluir lançamento"
+                                    className="cursor-pointer rounded-lg border border-gray-200 p-1.5 text-gray-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t-2 border-[#e6dcc3] bg-gray-50 font-bold">
+                          <td colSpan={3} className="px-5 py-4 text-right text-xs uppercase text-gray-600">
+                            Soma Total dos Gastos:
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-4 text-base text-red-700">
+                            R$ {somaTotalGastos.toFixed(2).replace(".", ",")}
+                          </td>
+                          <td />
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {abaAtiva === "produtos" && (
+            <section className="rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
+              <EditorProdutosLoja empresaId={empresaAtiva} />
+            </section>
+          )}
+
+          {abaAtiva === "mapa" && (
+            <section className="max-w-2xl rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
+              <h2 className="font-display text-2xl uppercase text-[#b22222]">
+                Dados de Localização da Unidade
+              </h2>
+              <p className="mt-1 text-sm text-gray-500">
+                Essas informações aparecem no rodapé e na seção de atendimento da sua loja.
+              </p>
+
+              <form onSubmit={handleSalvarMapa} className="mt-6 space-y-4">
+                <div>
+                  <label className="mb-1 block text-xs font-bold uppercase text-gray-700">
+                    Bairro / Região de Atendimento
                   </label>
                   <input
-                    id="regiaoTitulo"
                     type="text"
                     value={mapaForm.regiaoTitulo}
                     onChange={(e) =>
-                      setMapaForm((prev) => ({
-                        ...prev,
-                        regiaoTitulo: e.target.value,
-                      }))
+                      setMapaForm((prev) => ({ ...prev, regiaoTitulo: e.target.value }))
                     }
-                    placeholder="Ex.: Centro / Aventureiro"
-                    className="w-full rounded-[14px] border-2 border-[#d4af37]/70 bg-[#fffdf7] px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
+                    placeholder="Ex.: Água Verde e Região"
+                    className="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
                   />
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="imagemRegiao"
-                    className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#555555]"
-                  >
-                    Imagem da Região (URL ou /img/...)
+                  <label className="mb-1 block text-xs font-bold uppercase text-gray-700">
+                    Endereço Completo
                   </label>
                   <input
-                    id="imagemRegiao"
                     type="text"
-                    value={mapaForm.imagemRegiao}
+                    value={mapaForm.endereco}
                     onChange={(e) =>
-                      setMapaForm((prev) => ({
-                        ...prev,
-                        imagemRegiao: e.target.value,
-                      }))
+                      setMapaForm((prev) => ({ ...prev, endereco: e.target.value }))
                     }
-                    placeholder="Ex.: /img/regiao-unidade.jpg"
-                    className="w-full rounded-[14px] border-2 border-[#d4af37]/70 bg-[#fffdf7] px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
+                    placeholder="Rua, número, bairro e cidade"
+                    className="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
                   />
-
-                  <div className="mt-2">
-                    <label
-                      htmlFor="arquivoRegiao"
-                      className="mb-1 block text-xs font-semibold text-[#555555]"
-                    >
-                      Ou enviar imagem do computador (Firebase Storage):
-                    </label>
-                    <input
-                      id="arquivoRegiao"
-                      type="file"
-                      accept="image/*"
-                      disabled={enviandoImagem}
-                      onChange={handleSelecionarArquivoRegiao}
-                      className="block w-full text-xs text-[#444444] file:mr-3 file:cursor-pointer file:rounded-full file:border file:border-[#d4af37] file:bg-[#fff8e1] file:px-4 file:py-1.5 file:text-xs file:font-bold file:text-[#7c1d1d] hover:file:bg-[#ffefc2] disabled:opacity-60"
-                    />
-                    {enviandoImagem && (
-                      <p className="mt-1 text-xs font-semibold text-[#b22222]">
-                        Enviando imagem ao Storage...
-                      </p>
-                    )}
-                  </div>
                 </div>
-              </div>
 
-              {mapaForm.imagemRegiao && (
                 <div>
-                  <p className="mb-1.5 text-xs font-bold uppercase tracking-wider text-[#555555]">
-                    Pré-visualização da Imagem da Região
-                  </p>
-                  <img
-                    src={mapaForm.imagemRegiao}
-                    alt={`Pré-visualização da região de ${configLoja.nomeLoja}`}
-                    className="h-44 w-full max-w-md rounded-[18px] border-2 border-[#d4af37] object-cover"
+                  <label className="mb-1 block text-xs font-bold uppercase text-gray-700">
+                    Link do Google Maps
+                  </label>
+                  <input
+                    type="url"
+                    value={mapaForm.mapaUrl}
+                    onChange={(e) =>
+                      setMapaForm((prev) => ({ ...prev, mapaUrl: e.target.value }))
+                    }
+                    placeholder="https://maps.google.com/..."
+                    className="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
                   />
                 </div>
-              )}
 
-              <div>
-                <label
-                  htmlFor="enderecoUnidade"
-                  className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#555555]"
-                >
-                  Endereço Completo da Unidade
-                </label>
-                <input
-                  id="enderecoUnidade"
-                  type="text"
-                  value={mapaForm.endereco}
-                  onChange={(e) =>
-                    setMapaForm((prev) => ({
-                      ...prev,
-                      endereco: e.target.value,
-                    }))
-                  }
-                  placeholder="Ex.: Rua XV de Novembro, 123 - Centro, Joinville - SC"
-                  className="w-full rounded-[14px] border-2 border-[#d4af37]/70 bg-[#fffdf7] px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
-                />
-              </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold uppercase text-gray-700">
+                    Imagem da Fachada ou Mapa (Opcional)
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={enviandoImagem}
+                    onChange={handleSelecionarArquivoRegiao}
+                    className="block w-full text-xs text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#fff8e1] file:px-3 file:py-2 file:font-semibold file:text-[#7c1d1d]"
+                  />
+                </div>
 
-              <div>
-                <label
-                  htmlFor="mapaUrlUnidade"
-                  className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#555555]"
-                >
-                  Link Direto do Google Maps (opcional)
-                </label>
-                <input
-                  id="mapaUrlUnidade"
-                  type="url"
-                  value={mapaForm.mapaUrl}
-                  onChange={(e) =>
-                    setMapaForm((prev) => ({
-                      ...prev,
-                      mapaUrl: e.target.value,
-                    }))
-                  }
-                  placeholder="https://maps.app.goo.gl/... ou https://www.google.com/maps/..."
-                  className="w-full rounded-[14px] border-2 border-[#d4af37]/70 bg-[#fffdf7] px-4 py-2.5 text-sm outline-none focus:border-[#b22222]"
-                />
-                <p className="mt-1 text-xs text-[#666666]">
-                  Se deixar em branco, o link do Google Maps será gerado
-                  automaticamente com o nome da loja e o endereço.
-                </p>
-              </div>
+                {mensagemMapa && (
+                  <p
+                    className={`rounded-xl px-4 py-2.5 text-xs font-semibold ${
+                      mensagemMapa.tipo === "sucesso"
+                        ? "bg-emerald-50 text-emerald-800"
+                        : "bg-red-50 text-red-800"
+                    }`}
+                  >
+                    {mensagemMapa.texto}
+                  </p>
+                )}
 
-              {mensagemMapa && (
-                <div
-                  role="status"
-                  className={`rounded-[16px] border px-4 py-3 text-sm font-semibold ${
-                    mensagemMapa.tipo === "sucesso"
-                      ? "border-green-600/30 bg-green-50 text-green-800"
-                      : "border-red-600/30 bg-red-50 text-red-800"
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={salvandoMapa || enviandoImagem}
+                    className="cursor-pointer rounded-xl bg-[#b22222] px-6 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#8b1a1a] disabled:opacity-50"
+                  >
+                    {salvandoMapa ? "Salvando..." : "Salvar Localização"}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+
+          {abaAtiva === "assinatura" && (
+            <section className="max-w-2xl rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="font-display text-2xl uppercase text-[#b22222]">
+                    Assinatura da Unidade
+                  </h2>
+                  <p className="mt-1 text-sm text-gray-600">
+                    Mantenha sua loja ativa com pedidos ilimitados e sem taxa por venda.
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    assinaturaUnidade.ativa
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-amber-100 text-amber-900"
                   }`}
                 >
-                  {mensagemMapa.texto}
-                </div>
-              )}
+                  {assinaturaUnidade.ativa ? "Ativa" : "Pendente"}
+                </span>
+              </div>
 
-              <div className="flex flex-wrap items-center gap-3 pt-2">
+              <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-5">
+                <p className="text-xs font-bold uppercase text-gray-500">Plano Profissional</p>
+                <p className="mt-1 font-display text-3xl text-gray-900">
+                  R$ {assinaturaUnidade.valorMensal.toFixed(2).replace(".", ",")}
+                  <span className="font-sans text-sm font-normal text-gray-500"> / mês</span>
+                </p>
+                <p className="mt-2 text-xs text-gray-600">
+                  Processamento seguro via Stripe. Sem comissão sobre seus pedidos.
+                </p>
+
                 <button
-                  type="submit"
-                  disabled={salvandoMapa || enviandoImagem}
-                  className="cursor-pointer rounded-[25px] border-2 border-[#d4af37] bg-[#c1272d] px-6 py-3 text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-[#8b1a1a] disabled:opacity-60"
+                  type="button"
+                  disabled={iniciandoCheckout}
+                  onClick={handleAssinarUnidade}
+                  className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#b22222] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#8b1a1a] disabled:opacity-60"
                 >
-                  {salvandoMapa ? "Salvando..." : "Salvar Localização"}
+                  <CreditCard className="h-4 w-4" />
+                  {iniciandoCheckout
+                    ? "Redirecionando ao Stripe..."
+                    : assinaturaUnidade.ativa
+                      ? "Gerenciar ou Renovar Assinatura"
+                      : "Ativar Assinatura Agora"}
                 </button>
               </div>
-            </form>
-          </section>
-        )}
-      </main>
-
-      <footer className="mt-[60px] px-5 py-10 text-black">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col flex-wrap items-center justify-between gap-10 text-center md:flex-row md:items-start md:text-left">
-          <div className="min-w-[250px] flex-1">
-            <h3 className="mb-3.5 text-lg font-bold uppercase text-[#600909]">
-              {configLoja.nomeLoja}
-            </h3>
-            <p className="mb-2 text-[0.95rem] text-black">
-              {configLoja.slogan}
-            </p>
-          </div>
-
-          <div className="min-w-[250px] flex-1">
-            <h4 className="mb-3.5 text-base font-bold text-[#600909]">
-              FALE CONOSCO
-            </h4>
-            <ul className="m-0 list-none space-y-2 p-0">
-              <li className="text-[0.95rem] text-black">
-                <span className="mr-1.5">📧</span>
-                Email:{" "}
-                <a
-                  href={`mailto:${configLoja.email}`}
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
-                >
-                  {configLoja.email}
-                </a>
-              </li>
-              <li className="text-[0.95rem] text-black">
-                <span className="mr-1.5">📞</span>
-                Telefone:{" "}
-                <a
-                  href={`tel:+${configLoja.whatsapp}`}
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
-                >
-                  {configLoja.telefone}
-                </a>
-              </li>
-              <li className="text-[0.95rem] text-black">
-                <span className="mr-1.5">📱</span>
-                WhatsApp:{" "}
-                <a
-                  href={whatsappHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
-                >
-                  {configLoja.telefone}
-                </a>
-              </li>
-            </ul>
-          </div>
-
-          <div className="min-w-[250px] flex-1">
-            <h4 className="mb-3.5 text-base font-bold text-[#600909]">
-              SIGA-NOS
-            </h4>
-            <div className="flex justify-center gap-[15px] md:justify-start">
-              <a
-                href={configLoja.facebookUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
-              >
-                FB
-              </a>
-              <a
-                href={configLoja.instagramUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
-              >
-                IG
-              </a>
-              <a
-                href={configLoja.youtubeUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
-              >
-                YT
-              </a>
-            </div>
-          </div>
-        </div>
-      </footer>
+            </section>
+          )}
+        </main>
+      </div>
     </div>
   );
 }
