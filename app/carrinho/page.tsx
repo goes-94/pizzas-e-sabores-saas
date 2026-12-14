@@ -24,6 +24,8 @@ interface ConfigLojaCarrinho {
   youtubeUrl: string;
 }
 
+const FUNDO_BOKEH_PADRAO = "/img/fundo-bokeh-claro.jpg";
+
 const CONFIG_PADRAO: ConfigLojaCarrinho = {
   nomeLoja: "Pizzas & Sabores",
   slogan: "Qualidade que a sua família merece",
@@ -50,6 +52,7 @@ export default function CarrinhoPage() {
 
   const [empresaDestino, setEmpresaDestino] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaCarrinho>(CONFIG_PADRAO);
+  const [fundoLojaUrl, setFundoLojaUrl] = useState<string>(FUNDO_BOKEH_PADRAO);
   const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
   const [numero, setNumero] = useState("");
@@ -64,11 +67,13 @@ export default function CarrinhoPage() {
 
     if (empresaResolvida === EMPRESA_PADRAO) {
       setConfigLoja(CONFIG_PADRAO);
+      setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
       return;
     }
 
     let ativo = true;
     setConfigLoja(CONFIG_PADRAO);
+    setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
 
     async function carregarConfigEmpresa() {
       try {
@@ -77,6 +82,7 @@ export default function CarrinhoPage() {
 
         if (!snap.exists()) {
           setConfigLoja(CONFIG_PADRAO);
+          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
           return;
         }
 
@@ -85,12 +91,14 @@ export default function CarrinhoPage() {
           string,
           unknown
         >;
+        const visualObj = (data.visual || {}) as Record<string, unknown>;
 
         const whatsappExtraido = textoLimpo(
           rodape.whatsapp || data.whatsapp
         ).replace(/\D/g, "");
 
         const telefoneExtraido = textoLimpo(rodape.telefone || data.telefone);
+        const fundoSalvo = textoLimpo(visualObj.fundoUrl || data.fundoUrl);
 
         setConfigLoja({
           nomeLoja:
@@ -113,6 +121,8 @@ export default function CarrinhoPage() {
             textoLimpo(rodape.youtubeUrl || data.youtubeUrl) ||
             CONFIG_PADRAO.youtubeUrl,
         });
+
+        setFundoLojaUrl(fundoSalvo || FUNDO_BOKEH_PADRAO);
       } catch (err) {
         console.error(
           "Erro ao carregar configurações da empresa no Carrinho:",
@@ -120,6 +130,7 @@ export default function CarrinhoPage() {
         );
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
+          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
         }
       }
     }
@@ -188,7 +199,7 @@ export default function CarrinhoPage() {
   return (
     <div
       className="min-h-screen bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
-      style={{ backgroundImage: "url('/img/fundo-bokeh-claro.jpg')" }}
+      style={{ backgroundImage: `url('${fundoLojaUrl}')` }}
     >
       <header className="flex flex-col items-center justify-between gap-4 px-6 py-5 md:flex-row md:px-10">
         <h2 className="font-display text-4xl uppercase tracking-[2px] leading-none text-[#b22222] md:text-[3.5rem]">

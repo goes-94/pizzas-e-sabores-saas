@@ -25,6 +25,8 @@ interface ConfigLojaProduto {
   youtubeUrl: string;
 }
 
+const FUNDO_BOKEH_PADRAO = "/img/fundo-bokeh-claro.jpg";
+
 const CONFIG_PADRAO: ConfigLojaProduto = {
   nomeLoja: "Pizzas & Sabores",
   slogan: "Qualidade que a sua família merece",
@@ -90,6 +92,7 @@ export default function PortuguesaPage() {
   const { adicionarItem, totalItens } = useCart();
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaProduto>(CONFIG_PADRAO);
+  const [fundoLojaUrl, setFundoLojaUrl] = useState<string>(FUNDO_BOKEH_PADRAO);
   const [mapaPersonalizacoes, setMapaPersonalizacoes] =
     useState<MapaPersonalizacoes>({});
   const [adicionado, setAdicionado] = useState(false);
@@ -100,12 +103,14 @@ export default function PortuguesaPage() {
 
     if (empresaResolvida === EMPRESA_PADRAO) {
       setConfigLoja(CONFIG_PADRAO);
+      setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
       setMapaPersonalizacoes({});
       return;
     }
 
     let ativo = true;
     setConfigLoja(CONFIG_PADRAO);
+    setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
 
     const unsubscribeProdutos = ouvirPersonalizacoesEmpresa(
       empresaResolvida,
@@ -128,6 +133,7 @@ export default function PortuguesaPage() {
 
         if (!snap.exists()) {
           setConfigLoja(CONFIG_PADRAO);
+          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
           return;
         }
 
@@ -136,12 +142,14 @@ export default function PortuguesaPage() {
           string,
           unknown
         >;
+        const visualObj = (data.visual || {}) as Record<string, unknown>;
 
         const whatsappExtraido = textoLimpo(
           rodape.whatsapp || data.whatsapp
         ).replace(/\D/g, "");
 
         const telefoneExtraido = textoLimpo(rodape.telefone || data.telefone);
+        const fundoSalvo = textoLimpo(visualObj.fundoUrl || data.fundoUrl);
 
         setConfigLoja({
           nomeLoja:
@@ -164,6 +172,8 @@ export default function PortuguesaPage() {
             textoLimpo(rodape.youtubeUrl || data.youtubeUrl) ||
             CONFIG_PADRAO.youtubeUrl,
         });
+
+        setFundoLojaUrl(fundoSalvo || FUNDO_BOKEH_PADRAO);
       } catch (err) {
         console.error(
           "Erro ao carregar configurações da empresa na Pizza Portuguesa:",
@@ -171,6 +181,7 @@ export default function PortuguesaPage() {
         );
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
+          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
         }
       }
     }
@@ -231,7 +242,7 @@ export default function PortuguesaPage() {
   return (
     <div
       className="min-h-screen overflow-x-hidden bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
-      style={{ backgroundImage: "url('/img/fundo-bokeh-claro.jpg')" }}
+      style={{ backgroundImage: `url('${fundoLojaUrl}')` }}
     >
       {/* Header */}
       <header className="flex flex-col items-center justify-between gap-4 px-6 py-5 md:flex-row md:px-10">

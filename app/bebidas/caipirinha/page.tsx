@@ -25,6 +25,8 @@ interface ConfigLojaProduto {
   youtubeUrl: string;
 }
 
+const FUNDO_BOKEH_PADRAO = "/img/fundo-bokeh-claro.jpg";
+
 const CONFIG_PADRAO: ConfigLojaProduto = {
   nomeLoja: "Pizzas & Sabores",
   slogan: "Qualidade que a sua família merece",
@@ -82,6 +84,7 @@ export default function CaipirinhaCopoPage() {
   const { adicionarItem, totalItens } = useCart();
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaProduto>(CONFIG_PADRAO);
+  const [fundoLojaUrl, setFundoLojaUrl] = useState<string>(FUNDO_BOKEH_PADRAO);
   const [mapaPersonalizacoes, setMapaPersonalizacoes] =
     useState<MapaPersonalizacoes>({});
   const [adicionado, setAdicionado] = useState(false);
@@ -92,12 +95,14 @@ export default function CaipirinhaCopoPage() {
 
     if (empresaResolvida === EMPRESA_PADRAO) {
       setConfigLoja(CONFIG_PADRAO);
-      setMapaPersonalizacoes({});
+      setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
       return;
     }
 
     let ativo = true;
     setConfigLoja(CONFIG_PADRAO);
+    setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+
 
     const unsubscribeProdutos = ouvirPersonalizacoesEmpresa(
       empresaResolvida,
@@ -120,6 +125,8 @@ export default function CaipirinhaCopoPage() {
 
         if (!snap.exists()) {
           setConfigLoja(CONFIG_PADRAO);
+          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+
           return;
         }
 
@@ -128,12 +135,16 @@ export default function CaipirinhaCopoPage() {
           string,
           unknown
         >;
+        const visualObj = (data.visual || {}) as Record<string, unknown>;
+
 
         const whatsappExtraido = textoLimpo(
           rodape.whatsapp || data.whatsapp
         ).replace(/\D/g, "");
 
         const telefoneExtraido = textoLimpo(rodape.telefone || data.telefone);
+        const fundoSalvo = textoLimpo(visualObj.fundoUrl || data.fundoUrl);
+
 
         setConfigLoja({
           nomeLoja:
@@ -156,6 +167,8 @@ export default function CaipirinhaCopoPage() {
             textoLimpo(rodape.youtubeUrl || data.youtubeUrl) ||
             CONFIG_PADRAO.youtubeUrl,
         });
+
+        setFundoLojaUrl(fundoSalvo || FUNDO_BOKEH_PADRAO);
       } catch (err) {
         console.error(
           "Erro ao carregar configurações da empresa na Caipirinha:",
@@ -163,6 +176,8 @@ export default function CaipirinhaCopoPage() {
         );
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
+          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+
         }
       }
     }

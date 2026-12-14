@@ -19,7 +19,7 @@ export type TipoPagamento = "Pix" | "Entrega";
 export interface NovoPedido {
   nome: string;
   email: string;
-  numero: string;
+  numero?: string;
   endereco: string;
   pedido: string;
   valor: number;
@@ -192,7 +192,7 @@ export async function salvarPedido(
   const payload: NovoPedido = {
     nome: novoPedido.nome.trim(),
     email: novoPedido.email.trim(),
-    numero: novoPedido.numero.trim(),
+    numero: novoPedido.numero?.trim(),
     endereco: novoPedido.endereco.trim(),
     pedido: novoPedido.pedido,
     valor: parseValorPedido(novoPedido.valor),

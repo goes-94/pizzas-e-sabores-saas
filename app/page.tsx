@@ -31,6 +31,8 @@ interface ConfigMapaVitrine {
   imagemRegiao: string;
 }
 
+const FUNDO_BOKEH_PADRAO = "/img/fundo-bokeh-claro.jpg";
+
 const CONFIG_PADRAO: ConfigLojaVitrine = {
   nomeLoja: "Pizzas & Sabores",
   slogan: "Qualidade que a sua família merece",
@@ -87,6 +89,7 @@ export default function HomePage() {
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaVitrine>(CONFIG_PADRAO);
   const [configMapa, setConfigMapa] = useState<ConfigMapaVitrine>(MAPA_PADRAO);
+  const [fundoLojaUrl, setFundoLojaUrl] = useState<string>(FUNDO_BOKEH_PADRAO);
   const [mapaPersonalizacoes, setMapaPersonalizacoes] =
     useState<MapaPersonalizacoes>({});
 
@@ -97,6 +100,7 @@ export default function HomePage() {
     if (empresaResolvida === EMPRESA_PADRAO) {
       setConfigLoja(CONFIG_PADRAO);
       setConfigMapa(MAPA_PADRAO);
+      setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
       setMapaPersonalizacoes({});
       return;
     }
@@ -105,6 +109,7 @@ export default function HomePage() {
     // Reseta para o padrão antes de buscar os dados específicos da loja
     setConfigLoja(CONFIG_PADRAO);
     setConfigMapa(MAPA_PADRAO);
+    setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
 
     const unsubscribeProdutos = ouvirPersonalizacoesEmpresa(
       empresaResolvida,
@@ -128,6 +133,7 @@ export default function HomePage() {
         if (!snap.exists()) {
           setConfigLoja(CONFIG_PADRAO);
           setConfigMapa(MAPA_PADRAO);
+          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
           return;
         }
 
@@ -137,12 +143,14 @@ export default function HomePage() {
           unknown
         >;
         const mapaObj = (data.mapa || {}) as Record<string, unknown>;
+        const visualObj = (data.visual || {}) as Record<string, unknown>;
 
         const whatsappExtraido = textoLimpo(
           rodape.whatsapp || data.whatsapp
         ).replace(/\D/g, "");
 
         const telefoneExtraido = textoLimpo(rodape.telefone || data.telefone);
+        const fundoSalvo = textoLimpo(visualObj.fundoUrl || data.fundoUrl);
 
         setConfigLoja({
           nomeLoja:
@@ -179,11 +187,14 @@ export default function HomePage() {
               mapaObj.imagemRegiao || data.imagemRegiao || data.imagemMapa
             ) || MAPA_PADRAO.imagemRegiao,
         });
+
+        setFundoLojaUrl(fundoSalvo || FUNDO_BOKEH_PADRAO);
       } catch (err) {
         console.error("Erro ao carregar configurações da empresa:", err);
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
           setConfigMapa(MAPA_PADRAO);
+          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
         }
       }
     }
@@ -223,7 +234,7 @@ export default function HomePage() {
   return (
     <div
       className="min-h-screen overflow-x-hidden bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
-      style={{ backgroundImage: "url('/img/fundo-bokeh-claro.jpg')" }}
+      style={{ backgroundImage: `url('${fundoLojaUrl}')` }}
     >
       {/* Header */}
       <header className="flex flex-col items-center justify-between gap-4 px-6 py-5 md:flex-row md:px-10">

@@ -16,7 +16,6 @@ import {
   setDoc,
   updateDoc,
 } from "firebase/firestore";
-import { getDownloadURL, getStorage, ref, uploadBytes } from "firebase/storage";
 import {
   BarChart3,
   Building2,
@@ -97,6 +96,39 @@ type AbaPainel =
 
 const FUNDO_BOKEH_PADRAO = "/img/fundo-bokeh-claro.jpg";
 const PRICE_ID_ASSINATURA = "price_1Uk9aOACMcKS7wjSdAkpNb5T";
+
+const CLOUDINARY_CLOUD_NAME = "gpbpddky";
+const CLOUDINARY_UPLOAD_PRESET = "rota_pedido_unsigned";
+
+async function enviarImagemParaCloudinary(
+  arquivo: File,
+  pasta: string
+): Promise<string> {
+  const formData = new FormData();
+  formData.append("file", arquivo);
+  formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+  formData.append("folder", pasta);
+
+  const resposta = await fetch(
+    `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+
+  if (!resposta.ok) {
+    const detalhe = await resposta.text();
+    throw new Error(`Erro Cloudinary (${resposta.status}): ${detalhe}`);
+  }
+
+  const dados = (await resposta.json()) as { secure_url?: string };
+  if (!dados.secure_url) {
+    throw new Error("O Cloudinary não retornou a URL da imagem.");
+  }
+
+  return dados.secure_url.replace("/upload/", "/upload/f_auto,q_auto/");
+}
 
 const CONFIG_PADRAO: ConfigLojaPainel = {
   nomeLoja: "Pizzas & Sabores",
@@ -691,7 +723,7 @@ export default function PainelPage() {
     }
   }
 
-  // Ações de Upload e Restauração do Plano de Fundo (do disco C:\)
+  // Ações de Upload e Restauração do Plano de Fundo (Cloudinary por empresaAtiva + URL no Firestore)
   async function handleSelecionarFundoPersonalizado(
     e: React.ChangeEvent<HTMLInputElement>
   ) {
@@ -718,10 +750,10 @@ export default function PainelPage() {
       return;
     }
 
-    if (arquivo.size > 4 * 1024 * 1024) {
+    if (arquivo.size > 5 * 1024 * 1024) {
       setMensagemFundo({
         tipo: "erro",
-        texto: "A imagem deve ter no máximo 4 MB para carregar rápido para seus clientes.",
+        texto: "A imagem deve ter no máximo 5 MB para carregar rápido para seus clientes.",
       });
       e.target.value = "";
       return;
@@ -729,36 +761,33 @@ export default function PainelPage() {
 
     setEnviandoFundo(true);
     try {
-      const storage = getStorage(db.app);
-      const extensao = arquivo.name.split(".").pop()?.toLowerCase() || "jpg";
-      const caminhoStorage = `empresas/${empresaAtiva}/visual/fundo.${extensao}`;
-      const storageRef = ref(storage, caminhoStorage);
-
-      await uploadBytes(storageRef, arquivo);
-      const urlDownload = await getDownloadURL(storageRef);
-      const urlComVersao = `${urlDownload}&v=${Date.now()}`;
+      const urlOtimizada = await enviarImagemParaCloudinary(
+        arquivo,
+        `rota-do-pedido/${empresaAtiva}/visual`
+      );
 
       await setDoc(
         doc(db, "empresas", empresaAtiva),
         {
-          fundoUrl: urlComVersao,
+          fundoUrl: urlOtimizada,
           visual: {
-            fundoUrl: urlComVersao,
+            fundoUrl: urlOtimizada,
           },
         },
         { merge: true }
       );
 
-      setFundoLojaUrl(urlComVersao);
+      setFundoLojaUrl(urlOtimizada);
       setMensagemFundo({
         tipo: "sucesso",
-        texto: "Plano de fundo atualizado com sucesso! Já está ativo na sua loja.",
+        texto: `Plano de fundo da unidade (${empresaAtiva}) atualizado com sucesso!`,
       });
     } catch (err) {
       console.error("[Painel] Erro ao enviar imagem de fundo:", err);
       setMensagemFundo({
         tipo: "erro",
-        texto: "Não foi possível enviar a imagem. Verifique sua conexão e tente novamente.",
+        texto:
+          "Não foi possível enviar a imagem. Confirme se o preset 'rota_pedido_unsigned' está em Unsigned no Cloudinary.",
       });
     } finally {
       setEnviandoFundo(false);
@@ -823,10 +852,10 @@ export default function PainelPage() {
       return;
     }
 
-    if (arquivo.size > 3 * 1024 * 1024) {
+    if (arquivo.size > 5 * 1024 * 1024) {
       setMensagemMapa({
         tipo: "erro",
-        texto: "Escolha uma imagem de até 3 MB.",
+        texto: "Escolha uma imagem de até 5 MB.",
       });
       e.target.value = "";
       return;
@@ -834,13 +863,10 @@ export default function PainelPage() {
 
     setEnviandoImagem(true);
     try {
-      const storage = getStorage(db.app);
-      const extensao = arquivo.name.split(".").pop()?.toLowerCase() || "jpg";
-      const caminhoStorage = `empresas/${empresaAtiva}/mapa/regiao.${extensao}`;
-      const storageRef = ref(storage, caminhoStorage);
-
-      await uploadBytes(storageRef, arquivo);
-      const urlPublica = await getDownloadURL(storageRef);
+      const urlPublica = await enviarImagemParaCloudinary(
+        arquivo,
+        `rota-do-pedido/${empresaAtiva}/mapa`
+      );
 
       setMapaForm((prev) => ({
         ...prev,
@@ -1639,7 +1665,7 @@ export default function PainelPage() {
                       type="text"
                       value={gastoFornecedorInput}
                       onChange={(e) => setGastoFornecedorInput(e.target.value)}
-                      placeholder="Ex.: Atacadão, Embalagens Sul"
+                     placeholder="Ex.: Atacadão, Embalagens Sul"
                       className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#b22222]"
                     />
                   </div>
@@ -1877,7 +1903,7 @@ export default function PainelPage() {
               </div>
 
               <p className="mt-3 text-xs text-gray-500">
-                Recomendação: imagens horizontais (1920x1080px) em JPG ou WEBP com até 4 MB e
+                Recomendação: imagens horizontais (1920x1080px) em JPG ou WEBP com até 5 MB e
                 tons claros ou suaves para manter boa leitura dos produtos.
               </p>
 
