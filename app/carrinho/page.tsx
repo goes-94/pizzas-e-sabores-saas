@@ -24,6 +24,16 @@ interface ConfigLojaCarrinho {
   youtubeUrl: string;
 }
 
+interface ConfigVisualCarrinho {
+  fundoUrl: string;
+  corHeaderTexto: string;
+  corHeaderDestaque: string;
+  corHeroTexto: string;
+  corFooterTitulo: string;
+  corFooterTexto: string;
+  corFooterDestaque: string;
+}
+
 const FUNDO_BOKEH_PADRAO = "/img/fundo-bokeh-claro.jpg";
 
 const CONFIG_PADRAO: ConfigLojaCarrinho = {
@@ -35,6 +45,16 @@ const CONFIG_PADRAO: ConfigLojaCarrinho = {
   facebookUrl: "#",
   instagramUrl: "https://www.instagram.com/_tech.lion/",
   youtubeUrl: "#",
+};
+
+const VISUAL_PADRAO: ConfigVisualCarrinho = {
+  fundoUrl: FUNDO_BOKEH_PADRAO,
+  corHeaderTexto: "#b22222",
+  corHeaderDestaque: "#ffd75e",
+  corHeroTexto: "#b22222",
+  corFooterTitulo: "#600909",
+  corFooterTexto: "#000000",
+  corFooterDestaque: "#ffd75e",
 };
 
 function textoLimpo(valor: unknown): string {
@@ -52,7 +72,8 @@ export default function CarrinhoPage() {
 
   const [empresaDestino, setEmpresaDestino] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaCarrinho>(CONFIG_PADRAO);
-  const [fundoLojaUrl, setFundoLojaUrl] = useState<string>(FUNDO_BOKEH_PADRAO);
+  const [configVisual, setConfigVisual] =
+    useState<ConfigVisualCarrinho>(VISUAL_PADRAO);
   const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
   const [numero, setNumero] = useState("");
@@ -67,13 +88,13 @@ export default function CarrinhoPage() {
 
     if (empresaResolvida === EMPRESA_PADRAO) {
       setConfigLoja(CONFIG_PADRAO);
-      setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+      setConfigVisual(VISUAL_PADRAO);
       return;
     }
 
     let ativo = true;
     setConfigLoja(CONFIG_PADRAO);
-    setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+    setConfigVisual(VISUAL_PADRAO);
 
     async function carregarConfigEmpresa() {
       try {
@@ -82,7 +103,7 @@ export default function CarrinhoPage() {
 
         if (!snap.exists()) {
           setConfigLoja(CONFIG_PADRAO);
-          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+          setConfigVisual(VISUAL_PADRAO);
           return;
         }
 
@@ -122,7 +143,23 @@ export default function CarrinhoPage() {
             CONFIG_PADRAO.youtubeUrl,
         });
 
-        setFundoLojaUrl(fundoSalvo || FUNDO_BOKEH_PADRAO);
+        setConfigVisual({
+          fundoUrl: fundoSalvo || FUNDO_BOKEH_PADRAO,
+          corHeaderTexto:
+            textoLimpo(visualObj.corHeaderTexto) || VISUAL_PADRAO.corHeaderTexto,
+          corHeaderDestaque:
+            textoLimpo(visualObj.corHeaderDestaque) ||
+            VISUAL_PADRAO.corHeaderDestaque,
+          corHeroTexto:
+            textoLimpo(visualObj.corHeroTexto) || VISUAL_PADRAO.corHeroTexto,
+          corFooterTitulo:
+            textoLimpo(visualObj.corFooterTitulo) || VISUAL_PADRAO.corFooterTitulo,
+          corFooterTexto:
+            textoLimpo(visualObj.corFooterTexto) || VISUAL_PADRAO.corFooterTexto,
+          corFooterDestaque:
+            textoLimpo(visualObj.corFooterDestaque) ||
+            VISUAL_PADRAO.corFooterDestaque,
+        });
       } catch (err) {
         console.error(
           "Erro ao carregar configurações da empresa no Carrinho:",
@@ -130,7 +167,7 @@ export default function CarrinhoPage() {
         );
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
-          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+          setConfigVisual(VISUAL_PADRAO);
         }
       }
     }
@@ -161,6 +198,9 @@ export default function CarrinhoPage() {
       : "";
 
   const whatsappHref = `https://wa.me/${configLoja.whatsapp}`;
+
+  const linkMenuClass =
+    "font-semibold no-underline transition-opacity duration-300 hover:opacity-80";
 
   async function handleFinalizarPedido(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -199,10 +239,13 @@ export default function CarrinhoPage() {
   return (
     <div
       className="min-h-screen bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
-      style={{ backgroundImage: `url('${fundoLojaUrl}')` }}
+      style={{ backgroundImage: `url('${configVisual.fundoUrl}')` }}
     >
       <header className="flex flex-col items-center justify-between gap-4 px-6 py-5 md:flex-row md:px-10">
-        <h2 className="font-display text-4xl uppercase tracking-[2px] leading-none text-[#b22222] md:text-[3.5rem]">
+        <h2
+          className="font-display text-4xl uppercase tracking-[2px] leading-none md:text-[3.5rem]"
+          style={{ color: configVisual.corHeaderTexto }}
+        >
           {configLoja.nomeLoja}
         </h2>
 
@@ -211,7 +254,8 @@ export default function CarrinhoPage() {
             <li>
               <Link
                 href={`/${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className={linkMenuClass}
+                style={{ color: configVisual.corHeaderTexto }}
               >
                 Cardápio
               </Link>
@@ -219,7 +263,8 @@ export default function CarrinhoPage() {
             <li>
               <Link
                 href={`/bebidas${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className={linkMenuClass}
+                style={{ color: configVisual.corHeaderTexto }}
               >
                 Bebidas
               </Link>
@@ -227,7 +272,8 @@ export default function CarrinhoPage() {
             <li>
               <Link
                 href={`/carrinho${queryEmpresa}`}
-                className="font-semibold text-[#d4af37] underline underline-offset-4"
+                className="font-semibold underline underline-offset-4"
+                style={{ color: configVisual.corHeaderDestaque }}
               >
                 Carrinho{totalItens > 0 ? ` (${totalItens})` : ""}
               </Link>
@@ -252,7 +298,10 @@ export default function CarrinhoPage() {
 
       <main className="mx-auto max-w-[1000px] px-5 py-10">
         <div className="mb-8 flex flex-col items-center justify-between gap-3 md:flex-row">
-          <h1 className="font-display text-4xl uppercase tracking-[3px] text-[#b22222] md:text-5xl">
+          <h1
+            className="font-display text-4xl uppercase tracking-[3px] md:text-5xl"
+            style={{ color: configVisual.corHeroTexto }}
+          >
             SEU CARRINHO
           </h1>
 
@@ -441,50 +490,62 @@ export default function CarrinhoPage() {
         </div>
       </main>
 
-      <footer className="mt-[60px] px-5 py-10 text-black">
+      <footer
+        className="mt-[60px] px-5 py-10"
+        style={{ color: configVisual.corFooterTexto }}
+      >
         <div className="mx-auto flex w-full max-w-[1200px] flex-col flex-wrap items-center justify-between gap-10 text-center md:flex-row md:items-start md:text-left">
           <div className="min-w-[250px] flex-1">
-            <h3 className="mb-3.5 text-lg font-bold uppercase text-[#600909]">
+            <h3
+              className="mb-3.5 text-lg font-bold uppercase"
+              style={{ color: configVisual.corFooterTitulo }}
+            >
               {configLoja.nomeLoja}
             </h3>
-            <p className="mb-2 text-[0.95rem] text-black">
+            <p className="mb-2 text-[0.95rem]">
               {configLoja.slogan}
             </p>
           </div>
 
           <div className="min-w-[250px] flex-1">
-            <h4 className="mb-3.5 text-base font-bold text-[#600909]">
+            <h4
+              className="mb-3.5 text-base font-bold"
+              style={{ color: configVisual.corFooterTitulo }}
+            >
               FALE CONOSCO
             </h4>
             <ul className="m-0 list-none space-y-2 p-0">
-              <li className="text-[0.95rem] text-black">
+              <li className="text-[0.95rem]">
                 <span className="mr-1.5">📧</span>
                 Email:{" "}
                 <a
                   href={`mailto:${configLoja.email}`}
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
+                  className="no-underline transition-opacity hover:opacity-80"
+                  style={{ color: configVisual.corFooterDestaque }}
                 >
                   {configLoja.email}
                 </a>
               </li>
-              <li className="text-[0.95rem] text-black">
+              <li className="text-[0.95rem]">
                 <span className="mr-1.5">📞</span>
                 Telefone:{" "}
                 <a
                   href={`tel:+${configLoja.whatsapp}`}
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
+                  className="no-underline transition-opacity hover:opacity-80"
+                  style={{ color: configVisual.corFooterDestaque }}
                 >
                   {configLoja.telefone}
                 </a>
               </li>
-              <li className="text-[0.95rem] text-black">
+              <li className="text-[0.95rem]">
                 <span className="mr-1.5">📱</span>
                 WhatsApp:{" "}
                 <a
                   href={whatsappHref}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
+                  className="no-underline transition-opacity hover:opacity-80"
+                  style={{ color: configVisual.corFooterDestaque }}
                 >
                   {configLoja.telefone}
                 </a>
@@ -493,7 +554,10 @@ export default function CarrinhoPage() {
           </div>
 
           <div className="min-w-[250px] flex-1">
-            <h4 className="mb-3.5 text-base font-bold text-[#600909]">
+            <h4
+              className="mb-3.5 text-base font-bold"
+              style={{ color: configVisual.corFooterTitulo }}
+            >
               SIGA-NOS
             </h4>
             <div className="flex justify-center gap-[15px] md:justify-start">
@@ -501,7 +565,8 @@ export default function CarrinhoPage() {
                 href={configLoja.facebookUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className="font-bold no-underline transition-opacity duration-300 hover:opacity-80"
+                style={{ color: configVisual.corFooterTexto }}
               >
                 FB
               </a>
@@ -509,7 +574,8 @@ export default function CarrinhoPage() {
                 href={configLoja.instagramUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className="font-bold no-underline transition-opacity duration-300 hover:opacity-80"
+                style={{ color: configVisual.corFooterTexto }}
               >
                 IG
               </a>
@@ -517,7 +583,8 @@ export default function CarrinhoPage() {
                 href={configLoja.youtubeUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className="font-bold no-underline transition-opacity duration-300 hover:opacity-80"
+                style={{ color: configVisual.corFooterTexto }}
               >
                 YT
               </a>

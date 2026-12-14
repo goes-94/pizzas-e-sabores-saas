@@ -24,6 +24,16 @@ interface ConfigLojaVitrine {
   youtubeUrl: string;
 }
 
+interface ConfigVisualVitrine {
+  fundoUrl: string;
+  corHeaderTexto: string;
+  corHeaderDestaque: string;
+  corHeroTexto: string;
+  corFooterTitulo: string;
+  corFooterTexto: string;
+  corFooterDestaque: string;
+}
+
 interface ConfigMapaVitrine {
   regiaoTitulo: string;
   endereco: string;
@@ -42,6 +52,16 @@ const CONFIG_PADRAO: ConfigLojaVitrine = {
   facebookUrl: "#",
   instagramUrl: "https://www.instagram.com/_tech.lion/",
   youtubeUrl: "#",
+};
+
+const VISUAL_PADRAO: ConfigVisualVitrine = {
+  fundoUrl: FUNDO_BOKEH_PADRAO,
+  corHeaderTexto: "#b22222",
+  corHeaderDestaque: "#ffd75e",
+  corHeroTexto: "#b22222",
+  corFooterTitulo: "#600909",
+  corFooterTexto: "#000000",
+  corFooterDestaque: "#ffd75e",
 };
 
 const MAPA_PADRAO: ConfigMapaVitrine = {
@@ -89,7 +109,8 @@ export default function HomePage() {
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaVitrine>(CONFIG_PADRAO);
   const [configMapa, setConfigMapa] = useState<ConfigMapaVitrine>(MAPA_PADRAO);
-  const [fundoLojaUrl, setFundoLojaUrl] = useState<string>(FUNDO_BOKEH_PADRAO);
+  const [configVisual, setConfigVisual] =
+    useState<ConfigVisualVitrine>(VISUAL_PADRAO);
   const [mapaPersonalizacoes, setMapaPersonalizacoes] =
     useState<MapaPersonalizacoes>({});
 
@@ -100,7 +121,7 @@ export default function HomePage() {
     if (empresaResolvida === EMPRESA_PADRAO) {
       setConfigLoja(CONFIG_PADRAO);
       setConfigMapa(MAPA_PADRAO);
-      setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+      setConfigVisual(VISUAL_PADRAO);
       setMapaPersonalizacoes({});
       return;
     }
@@ -109,7 +130,7 @@ export default function HomePage() {
     // Reseta para o padrão antes de buscar os dados específicos da loja
     setConfigLoja(CONFIG_PADRAO);
     setConfigMapa(MAPA_PADRAO);
-    setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+    setConfigVisual(VISUAL_PADRAO);
 
     const unsubscribeProdutos = ouvirPersonalizacoesEmpresa(
       empresaResolvida,
@@ -133,7 +154,7 @@ export default function HomePage() {
         if (!snap.exists()) {
           setConfigLoja(CONFIG_PADRAO);
           setConfigMapa(MAPA_PADRAO);
-          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+          setConfigVisual(VISUAL_PADRAO);
           return;
         }
 
@@ -174,6 +195,24 @@ export default function HomePage() {
             CONFIG_PADRAO.youtubeUrl,
         });
 
+        setConfigVisual({
+          fundoUrl: fundoSalvo || FUNDO_BOKEH_PADRAO,
+          corHeaderTexto:
+            textoLimpo(visualObj.corHeaderTexto) || VISUAL_PADRAO.corHeaderTexto,
+          corHeaderDestaque:
+            textoLimpo(visualObj.corHeaderDestaque) ||
+            VISUAL_PADRAO.corHeaderDestaque,
+          corHeroTexto:
+            textoLimpo(visualObj.corHeroTexto) || VISUAL_PADRAO.corHeroTexto,
+          corFooterTitulo:
+            textoLimpo(visualObj.corFooterTitulo) || VISUAL_PADRAO.corFooterTitulo,
+          corFooterTexto:
+            textoLimpo(visualObj.corFooterTexto) || VISUAL_PADRAO.corFooterTexto,
+          corFooterDestaque:
+            textoLimpo(visualObj.corFooterDestaque) ||
+            VISUAL_PADRAO.corFooterDestaque,
+        });
+
         setConfigMapa({
           regiaoTitulo: textoLimpo(
             mapaObj.regiaoTitulo || data.regiaoTitulo || data.bairro
@@ -187,14 +226,12 @@ export default function HomePage() {
               mapaObj.imagemRegiao || data.imagemRegiao || data.imagemMapa
             ) || MAPA_PADRAO.imagemRegiao,
         });
-
-        setFundoLojaUrl(fundoSalvo || FUNDO_BOKEH_PADRAO);
       } catch (err) {
         console.error("Erro ao carregar configurações da empresa:", err);
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
           setConfigMapa(MAPA_PADRAO);
-          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+          setConfigVisual(VISUAL_PADRAO);
         }
       }
     }
@@ -231,14 +268,20 @@ export default function HomePage() {
     configMapa.regiaoTitulo ||
     `Unidade ${configLoja.nomeLoja}`;
 
+  const linkMenuClass =
+    "font-semibold no-underline transition-opacity duration-300 hover:opacity-80";
+
   return (
     <div
       className="min-h-screen overflow-x-hidden bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
-      style={{ backgroundImage: `url('${fundoLojaUrl}')` }}
+      style={{ backgroundImage: `url('${configVisual.fundoUrl}')` }}
     >
       {/* Header */}
       <header className="flex flex-col items-center justify-between gap-4 px-6 py-5 md:flex-row md:px-10">
-        <h2 className="font-display text-4xl uppercase tracking-[2px] leading-none text-[#b22222] md:text-[3.5rem]">
+        <h2
+          className="font-display text-4xl uppercase tracking-[2px] leading-none md:text-[3.5rem]"
+          style={{ color: configVisual.corHeaderTexto }}
+        >
           {configLoja.nomeLoja}
         </h2>
 
@@ -247,7 +290,8 @@ export default function HomePage() {
             <li>
               <a
                 href="#guia-mapa"
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className={linkMenuClass}
+                style={{ color: configVisual.corHeaderTexto }}
               >
                 Mapa
               </a>
@@ -255,7 +299,8 @@ export default function HomePage() {
             <li>
               <Link
                 href={`/bebidas${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className={linkMenuClass}
+                style={{ color: configVisual.corHeaderTexto }}
               >
                 Bebidas
               </Link>
@@ -263,7 +308,8 @@ export default function HomePage() {
             <li>
               <Link
                 href={`/carrinho${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className={linkMenuClass}
+                style={{ color: configVisual.corHeaderTexto }}
               >
                 Carrinho
               </Link>
@@ -271,7 +317,8 @@ export default function HomePage() {
             <li>
               <Link
                 href={anexarQueryEmpresa("/login", empresaAtiva)}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className={linkMenuClass}
+                style={{ color: configVisual.corHeaderDestaque }}
               >
                 Painel
               </Link>
@@ -295,10 +342,13 @@ export default function HomePage() {
         />
       </a>
 
-      {/* Vitrine */}
+      {/* Vitrine (Hero / Cardápio) */}
       <section className="px-6 pb-16 pt-16 text-center md:px-10 md:pt-[120px]">
         <div className="mx-auto max-w-[1200px]">
-          <h1 className="mb-4 font-display text-4xl uppercase tracking-[3px] text-[#b22222] md:text-5xl">
+          <h1
+            className="mb-4 font-display text-4xl uppercase tracking-[3px] md:text-5xl"
+            style={{ color: configVisual.corHeroTexto }}
+          >
             CARDÁPIO DA CASA
           </h1>
 
@@ -371,13 +421,17 @@ export default function HomePage() {
       >
         <h2
           id="titulo-guia-mapa"
-          className="mb-2 font-display text-4xl uppercase tracking-[2px] text-[#b22222] md:text-[2.8rem]"
+          className="mb-2 font-display text-4xl uppercase tracking-[2px] md:text-[2.8rem]"
+          style={{ color: configVisual.corHeroTexto }}
         >
           ONDE ESTAMOS — {configLoja.nomeLoja}
         </h2>
 
         {configMapa.regiaoTitulo && (
-          <p className="mb-5 text-sm font-bold uppercase tracking-wider text-[#7c1d1d]">
+          <p
+            className="mb-5 text-sm font-bold uppercase tracking-wider"
+            style={{ color: configVisual.corHeroTexto }}
+          >
             Região: {configMapa.regiaoTitulo}
           </p>
         )}
@@ -412,50 +466,62 @@ export default function HomePage() {
       </section>
 
       {/* Footer */}
-      <footer className="mt-[40px] px-5 py-10 text-black">
+      <footer
+        className="mt-[40px] px-5 py-10"
+        style={{ color: configVisual.corFooterTexto }}
+      >
         <div className="mx-auto flex w-full max-w-[1200px] flex-col flex-wrap items-center justify-between gap-10 text-center md:flex-row md:items-start md:text-left">
           <div className="min-w-[250px] flex-1">
-            <h3 className="mb-3.5 text-lg font-bold uppercase text-[#600909]">
+            <h3
+              className="mb-3.5 text-lg font-bold uppercase"
+              style={{ color: configVisual.corFooterTitulo }}
+            >
               {configLoja.nomeLoja}
             </h3>
-            <p className="mb-2 text-[0.95rem] text-black">
+            <p className="mb-2 text-[0.95rem]">
               {configLoja.slogan}
             </p>
           </div>
 
           <div className="min-w-[250px] flex-1">
-            <h4 className="mb-3.5 text-base font-bold text-[#600909]">
+            <h4
+              className="mb-3.5 text-base font-bold"
+              style={{ color: configVisual.corFooterTitulo }}
+            >
               FALE CONOSCO
             </h4>
             <ul className="m-0 list-none space-y-2 p-0">
-              <li className="text-[0.95rem] text-black">
+              <li className="text-[0.95rem]">
                 <span className="mr-1.5">📧</span>
                 Email:{" "}
                 <a
                   href={`mailto:${configLoja.email}`}
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
+                  className="no-underline transition-opacity hover:opacity-80"
+                  style={{ color: configVisual.corFooterDestaque }}
                 >
                   {configLoja.email}
                 </a>
               </li>
-              <li className="text-[0.95rem] text-black">
+              <li className="text-[0.95rem]">
                 <span className="mr-1.5">📞</span>
                 Telefone:{" "}
                 <a
                   href={`tel:+${configLoja.whatsapp}`}
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
+                  className="no-underline transition-opacity hover:opacity-80"
+                  style={{ color: configVisual.corFooterDestaque }}
                 >
                   {configLoja.telefone}
                 </a>
               </li>
-              <li className="text-[0.95rem] text-black">
+              <li className="text-[0.95rem]">
                 <span className="mr-1.5">📱</span>
                 WhatsApp:{" "}
                 <a
                   href={whatsappHref}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
+                  className="no-underline transition-opacity hover:opacity-80"
+                  style={{ color: configVisual.corFooterDestaque }}
                 >
                   {configLoja.telefone}
                 </a>
@@ -464,7 +530,10 @@ export default function HomePage() {
           </div>
 
           <div className="min-w-[250px] flex-1">
-            <h4 className="mb-3.5 text-base font-bold text-[#600909]">
+            <h4
+              className="mb-3.5 text-base font-bold"
+              style={{ color: configVisual.corFooterTitulo }}
+            >
               SIGA-NOS
             </h4>
             <div className="flex justify-center gap-[15px] md:justify-start">
@@ -472,7 +541,8 @@ export default function HomePage() {
                 href={configLoja.facebookUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className="font-bold no-underline transition-opacity duration-300 hover:opacity-80"
+                style={{ color: configVisual.corFooterTexto }}
               >
                 FB
               </a>
@@ -480,7 +550,8 @@ export default function HomePage() {
                 href={configLoja.instagramUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className="font-bold no-underline transition-opacity duration-300 hover:opacity-80"
+                style={{ color: configVisual.corFooterTexto }}
               >
                 IG
               </a>
@@ -488,7 +559,8 @@ export default function HomePage() {
                 href={configLoja.youtubeUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className="font-bold no-underline transition-opacity duration-300 hover:opacity-80"
+                style={{ color: configVisual.corFooterTexto }}
               >
                 YT
               </a>

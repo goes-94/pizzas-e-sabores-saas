@@ -31,6 +31,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  Palette,
   Pencil,
   Plus,
   Receipt,
@@ -62,6 +63,16 @@ interface ConfigLojaPainel {
   facebookUrl: string;
   instagramUrl: string;
   youtubeUrl: string;
+}
+
+interface ConfigVisualForm {
+  fundoUrl: string;
+  corHeaderTexto: string;
+  corHeaderDestaque: string;
+  corHeroTexto: string;
+  corFooterTitulo: string;
+  corFooterTexto: string;
+  corFooterDestaque: string;
 }
 
 interface ConfigMapaForm {
@@ -139,6 +150,16 @@ const CONFIG_PADRAO: ConfigLojaPainel = {
   facebookUrl: "#",
   instagramUrl: "https://www.instagram.com/_tech.lion/",
   youtubeUrl: "#",
+};
+
+const VISUAL_PADRAO: ConfigVisualForm = {
+  fundoUrl: FUNDO_BOKEH_PADRAO,
+  corHeaderTexto: "#b22222",
+  corHeaderDestaque: "#ffd75e",
+  corHeroTexto: "#b22222",
+  corFooterTitulo: "#600909",
+  corFooterTexto: "#000000",
+  corFooterDestaque: "#ffd75e",
 };
 
 const MAPA_PADRAO: ConfigMapaForm = {
@@ -285,9 +306,10 @@ export default function PainelPage() {
   const [salvandoGasto, setSalvandoGasto] = useState(false);
   const [filtroMesGasto, setFiltroMesGasto] = useState<string>("todos");
 
-  // Estado do Plano de Fundo Personalizado da Loja
-  const [fundoLojaUrl, setFundoLojaUrl] = useState<string>(FUNDO_BOKEH_PADRAO);
+  // Estado Visual (Fundo + Cores de Header, Hero e Footer)
+  const [visualForm, setVisualForm] = useState<ConfigVisualForm>(VISUAL_PADRAO);
   const [enviandoFundo, setEnviandoFundo] = useState(false);
+  const [salvandoCores, setSalvandoCores] = useState(false);
   const [mensagemFundo, setMensagemFundo] = useState<{
     tipo: "sucesso" | "erro";
     texto: string;
@@ -337,7 +359,7 @@ export default function PainelPage() {
     setConfigLoja(CONFIG_PADRAO);
     setMapaForm(MAPA_PADRAO);
     setAssinaturaUnidade(ASSINATURA_PADRAO);
-    setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+    setVisualForm(VISUAL_PADRAO);
     setMensagemMapa(null);
     setMensagemFundo(null);
 
@@ -356,7 +378,7 @@ export default function PainelPage() {
           setConfigLoja(CONFIG_PADRAO);
           setMapaForm(MAPA_PADRAO);
           setAssinaturaUnidade(ASSINATURA_PADRAO);
-          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+          setVisualForm(VISUAL_PADRAO);
           return;
         }
 
@@ -382,6 +404,22 @@ export default function PainelPage() {
           youtubeUrl: textoLimpo(rodape.youtubeUrl || data.youtubeUrl) || CONFIG_PADRAO.youtubeUrl,
         });
 
+        setVisualForm({
+          fundoUrl: fundoSalvo || FUNDO_BOKEH_PADRAO,
+          corHeaderTexto:
+            textoLimpo(visualObj.corHeaderTexto) || VISUAL_PADRAO.corHeaderTexto,
+          corHeaderDestaque:
+            textoLimpo(visualObj.corHeaderDestaque) || VISUAL_PADRAO.corHeaderDestaque,
+          corHeroTexto:
+            textoLimpo(visualObj.corHeroTexto) || VISUAL_PADRAO.corHeroTexto,
+          corFooterTitulo:
+            textoLimpo(visualObj.corFooterTitulo) || VISUAL_PADRAO.corFooterTitulo,
+          corFooterTexto:
+            textoLimpo(visualObj.corFooterTexto) || VISUAL_PADRAO.corFooterTexto,
+          corFooterDestaque:
+            textoLimpo(visualObj.corFooterDestaque) || VISUAL_PADRAO.corFooterDestaque,
+        });
+
         setMapaForm({
           regiaoTitulo: textoLimpo(mapaObj.regiaoTitulo || data.regiaoTitulo || data.bairro),
           endereco: textoLimpo(mapaObj.endereco || data.endereco),
@@ -396,15 +434,13 @@ export default function PainelPage() {
             (assinaturaObj.ativa ? "active" : "pendente"),
           valorMensal: Number(assinaturaObj.valorMensal) || 78,
         });
-
-        setFundoLojaUrl(fundoSalvo || FUNDO_BOKEH_PADRAO);
       } catch (err) {
         console.error("[Painel] Erro ao carregar configurações da empresa:", err);
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
           setMapaForm(MAPA_PADRAO);
           setAssinaturaUnidade(ASSINATURA_PADRAO);
-          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+          setVisualForm(VISUAL_PADRAO);
         }
       }
     }
@@ -777,7 +813,7 @@ export default function PainelPage() {
         { merge: true }
       );
 
-      setFundoLojaUrl(urlOtimizada);
+      setVisualForm((prev) => ({ ...prev, fundoUrl: urlOtimizada }));
       setMensagemFundo({
         tipo: "sucesso",
         texto: `Plano de fundo da unidade (${empresaAtiva}) atualizado com sucesso!`,
@@ -792,6 +828,54 @@ export default function PainelPage() {
     } finally {
       setEnviandoFundo(false);
       e.target.value = "";
+    }
+  }
+
+  async function handleSalvarCoresVisual(e: React.FormEvent) {
+    e.preventDefault();
+    setMensagemFundo(null);
+
+    if (!empresaAtiva || empresaAtiva === EMPRESA_PADRAO) {
+      setMensagemFundo({
+        tipo: "erro",
+        texto: "Entre na conta de uma unidade específica antes de salvar as cores.",
+      });
+      return;
+    }
+
+    setSalvandoCores(true);
+    try {
+      const payloadVisual: ConfigVisualForm = {
+        fundoUrl: textoLimpo(visualForm.fundoUrl) || FUNDO_BOKEH_PADRAO,
+        corHeaderTexto: visualForm.corHeaderTexto || VISUAL_PADRAO.corHeaderTexto,
+        corHeaderDestaque: visualForm.corHeaderDestaque || VISUAL_PADRAO.corHeaderDestaque,
+        corHeroTexto: visualForm.corHeroTexto || VISUAL_PADRAO.corHeroTexto,
+        corFooterTitulo: visualForm.corFooterTitulo || VISUAL_PADRAO.corFooterTitulo,
+        corFooterTexto: visualForm.corFooterTexto || VISUAL_PADRAO.corFooterTexto,
+        corFooterDestaque: visualForm.corFooterDestaque || VISUAL_PADRAO.corFooterDestaque,
+      };
+
+      await setDoc(
+        doc(db, "empresas", empresaAtiva),
+        {
+          visual: payloadVisual,
+        },
+        { merge: true }
+      );
+
+      setVisualForm(payloadVisual);
+      setMensagemFundo({
+        tipo: "sucesso",
+        texto: "Cores de Header, Hero e Footer salvas com sucesso para a unidade!",
+      });
+    } catch (err) {
+      console.error("[Painel] Erro ao salvar cores do visual:", err);
+      setMensagemFundo({
+        tipo: "erro",
+        texto: "Não foi possível salvar as cores. Tente novamente.",
+      });
+    } finally {
+      setSalvandoCores(false);
     }
   }
 
@@ -812,7 +896,7 @@ export default function PainelPage() {
         { merge: true }
       );
 
-      setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+      setVisualForm((prev) => ({ ...prev, fundoUrl: FUNDO_BOKEH_PADRAO }));
       setMensagemFundo({
         tipo: "sucesso",
         texto: "Plano de fundo padrão restaurado com sucesso.",
@@ -957,8 +1041,11 @@ export default function PainelPage() {
         window.localStorage.removeItem("logado");
         window.localStorage.removeItem("empresaId");
         window.localStorage.removeItem("usuarioEmail");
+        window.localStorage.removeItem("empresaAtiva");
+        window.localStorage.clear();
+        window.location.replace("/");
       }
-      router.push("/login");
+      router.replace("/");
     }
   }
 
@@ -980,7 +1067,6 @@ export default function PainelPage() {
     return pedidos.filter((p) => p.status === filtroStatus);
   }, [pedidos, filtroStatus]);
 
-  // Separação dos pedidos entre Hoje e Histórico por dia (ocultável)
   const { pedidosDeHoje, gruposDiasPassados } = useMemo(() => {
     const hojeISO = dataHojeISO();
     const hojeLista: Array<{ pedido: Pedido; dataObj: Date | null }> = [];
@@ -1035,12 +1121,11 @@ export default function PainelPage() {
     };
   }, [pedidosFiltrados]);
 
-  // Cálculos da Planilha de Gastos
   const mesesDisponiveisGastos = useMemo(() => {
     const setMeses = new Set<string>();
     gastos.forEach((g) => {
       if (g.data && g.data.length >= 7) {
-        setMeses.add(g.data.slice(0, 7)); // YYYY-MM
+        setMeses.add(g.data.slice(0, 7));
       }
     });
     return Array.from(setMeses).sort((a, b) => b.localeCompare(a));
@@ -1093,7 +1178,7 @@ export default function PainelPage() {
       itens: [
         {
           id: "aparencia" as AbaPainel,
-          label: "Aparência e Fundo",
+          label: "Aparência e Cores",
           icon: ImageIcon,
         },
         {
@@ -1221,7 +1306,6 @@ export default function PainelPage() {
 
   const renderSidebarConteudo = () => (
     <div className="flex h-full max-h-screen flex-col bg-[#1c1111] text-white">
-      {/* 1. Topo Fixo */}
       <div className="shrink-0 border-b border-white/10 px-5 py-4">
         <div className="flex items-center justify-between">
           <div className="min-w-0">
@@ -1248,7 +1332,6 @@ export default function PainelPage() {
         </div>
       </div>
 
-      {/* 2. Meio Rolável (min-h-0 flex-1 overflow-y-auto garante que o rodapé nunca suma) */}
       <nav className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4">
         {MENU_SECOES.map((secao) => (
           <div key={secao.grupo}>
@@ -1332,7 +1415,6 @@ export default function PainelPage() {
         </div>
       </nav>
 
-      {/* 3. Rodapé Sempre Visível */}
       <div className="shrink-0 border-t border-white/10 bg-[#160d0d] p-3.5">
         {usuarioEmail && (
           <p className="mb-2.5 truncate px-2 text-xs text-gray-400" title={usuarioEmail}>
@@ -1390,7 +1472,7 @@ export default function PainelPage() {
                     : abaAtiva === "produtos"
                       ? "Produtos e Cardápio"
                       : abaAtiva === "aparencia"
-                        ? "Aparência e Fundo"
+                        ? "Aparência e Cores"
                         : abaAtiva === "mapa"
                           ? "Localização e Área de Entrega"
                           : "Plano e Assinatura"}
@@ -1505,7 +1587,6 @@ export default function PainelPage() {
                 </div>
               </div>
 
-              {/* Bloco Principal: Pedidos de Hoje */}
               <section className="rounded-2xl border border-[#e6dcc3] bg-white shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-6 py-4">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1556,7 +1637,6 @@ export default function PainelPage() {
                 )}
               </section>
 
-              {/* Histórico Recolhido por Dia Passado */}
               {gruposDiasPassados.length > 0 && (
                 <section className="mt-8">
                   <div className="mb-3 flex items-center justify-between">
@@ -1665,7 +1745,7 @@ export default function PainelPage() {
                       type="text"
                       value={gastoFornecedorInput}
                       onChange={(e) => setGastoFornecedorInput(e.target.value)}
-                     placeholder="Ex.: Atacadão, Embalagens Sul"
+                      placeholder="Ex.: Atacadão, Embalagens Sul"
                       className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#b22222]"
                     />
                   </div>
@@ -1843,36 +1923,72 @@ export default function PainelPage() {
             </section>
           )}
 
-          {/* ABA 4: APARÊNCIA E PLANO DE FUNDO PERSONALIZADO */}
+          {/* ABA 4: APARÊNCIA, PLANO DE FUNDO E CORES (HEADER, HERO, FOOTER) */}
           {abaAtiva === "aparencia" && (
-            <section className="max-w-2xl rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
+            <section className="max-w-3xl rounded-2xl border border-[#e6dcc3] bg-white p-6 shadow-xs">
               <h2 className="font-display text-2xl uppercase text-[#b22222]">
-                Plano de Fundo da Loja
+                Plano de Fundo e Cores da Loja
               </h2>
               <p className="mt-1 text-sm text-gray-500">
-                Envie uma imagem editada do seu computador para personalizar o fundo do Cardápio,
-                Bebidas e Carrinho da sua unidade.
+                Personalize o plano de fundo e as cores de texto do Header, Hero e Footer para que
+                fiquem sempre legíveis sobre qualquer imagem.
               </p>
 
+              {/* Pré-visualização ao vivo de Header, Hero e Footer */}
               <div className="mt-6">
                 <p className="mb-2 text-xs font-bold uppercase text-gray-700">
-                  Pré-visualização Atual
+                  Pré-visualização ao Vivo (Header, Hero e Footer)
                 </p>
                 <div
-                  className="relative flex h-52 w-full items-center justify-center overflow-hidden rounded-2xl border-2 border-[#d4af37] bg-cover bg-center shadow-inner"
-                  style={{ backgroundImage: `url('${fundoLojaUrl}')` }}
+                  className="flex min-h-[260px] w-full flex-col justify-between overflow-hidden rounded-2xl border-2 border-[#d4af37] bg-cover bg-center shadow-inner"
+                  style={{ backgroundImage: `url('${visualForm.fundoUrl}')` }}
                 >
-                  <div className="rounded-2xl bg-white/90 px-6 py-4 text-center shadow-md backdrop-blur-xs">
-                    <p className="font-display text-2xl uppercase text-[#b22222]">
+                  {/* Simulação Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
+                    <span
+                      className="font-display text-xl uppercase tracking-wide"
+                      style={{ color: visualForm.corHeaderTexto }}
+                    >
                       {configLoja.nomeLoja}
+                    </span>
+                    <div className="flex items-center gap-3 text-xs font-semibold">
+                      <span style={{ color: visualForm.corHeaderTexto }}>Home</span>
+                      <span style={{ color: visualForm.corHeaderDestaque }}>Destaque</span>
+                    </div>
+                  </div>
+
+                  {/* Simulação Hero */}
+                  <div className="px-5 py-4 text-center">
+                    <p
+                      className="font-display text-2xl uppercase tracking-wider"
+                      style={{ color: visualForm.corHeroTexto }}
+                    >
+                      Cardápio Especial
                     </p>
-                    <p className="text-xs text-gray-600">
-                      Exemplo de contraste dos cards sobre o seu fundo
-                    </p>
+                  </div>
+
+                  {/* Simulação Footer */}
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs"
+                    style={{ color: visualForm.corFooterTexto }}
+                  >
+                    <span
+                      className="font-bold uppercase"
+                      style={{ color: visualForm.corFooterTitulo }}
+                    >
+                      {configLoja.nomeLoja}
+                    </span>
+                    <span>
+                      {configLoja.slogan} •{" "}
+                      <strong style={{ color: visualForm.corFooterDestaque }}>
+                        {configLoja.telefone}
+                      </strong>
+                    </span>
                   </div>
                 </div>
               </div>
 
+              {/* Upload / Restauração do Fundo */}
               <div className="mt-6 flex flex-wrap items-center gap-3">
                 <label
                   className={`inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#b22222] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#8b1a1a] ${
@@ -1880,7 +1996,7 @@ export default function PainelPage() {
                   }`}
                 >
                   <ImageIcon className="h-4 w-4" />
-                  {enviandoFundo ? "Enviando imagem..." : "Escolher Imagem do Computador"}
+                  {enviandoFundo ? "Enviando imagem..." : "Escolher Imagem de Fundo"}
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
@@ -1890,7 +2006,7 @@ export default function PainelPage() {
                   />
                 </label>
 
-                {fundoLojaUrl !== FUNDO_BOKEH_PADRAO && (
+                {visualForm.fundoUrl !== FUNDO_BOKEH_PADRAO && (
                   <button
                     type="button"
                     disabled={enviandoFundo}
@@ -1902,10 +2018,154 @@ export default function PainelPage() {
                 )}
               </div>
 
-              <p className="mt-3 text-xs text-gray-500">
-                Recomendação: imagens horizontais (1920x1080px) em JPG ou WEBP com até 5 MB e
-                tons claros ou suaves para manter boa leitura dos produtos.
-              </p>
+              {/* Formulário de Cores de Header, Hero e Footer */}
+              <form
+                onSubmit={handleSalvarCoresVisual}
+                className="mt-7 space-y-5 border-t border-gray-100 pt-6"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-xl uppercase text-[#2c2c2c]">
+                    Cores de Header, Hero e Footer
+                  </h3>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisualForm((prev) => ({
+                          ...prev,
+                          corHeaderTexto: "#ffffff",
+                          corHeaderDestaque: "#ffd75e",
+                          corHeroTexto: "#ffffff",
+                          corFooterTitulo: "#ffd75e",
+                          corFooterTexto: "#ffffff",
+                          corFooterDestaque: "#ffd75e",
+                        }))
+                      }
+                      className="cursor-pointer rounded-lg border border-gray-300 bg-gray-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-gray-800"
+                    >
+                      Textos Claros (Fundo Escuro)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisualForm((prev) => ({
+                          ...prev,
+                          corHeaderTexto: VISUAL_PADRAO.corHeaderTexto,
+                          corHeaderDestaque: VISUAL_PADRAO.corHeaderDestaque,
+                          corHeroTexto: VISUAL_PADRAO.corHeroTexto,
+                          corFooterTitulo: VISUAL_PADRAO.corFooterTitulo,
+                          corFooterTexto: VISUAL_PADRAO.corFooterTexto,
+                          corFooterDestaque: VISUAL_PADRAO.corFooterDestaque,
+                        }))
+                      }
+                      className="cursor-pointer rounded-lg border border-gray-300 bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-800 hover:bg-gray-200"
+                    >
+                      Cores Padrão
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <label className="flex items-center justify-between rounded-xl border border-gray-200 p-3 text-xs font-bold text-gray-700">
+                    <span>Header: Nome e Menu</span>
+                    <input
+                      type="color"
+                      value={visualForm.corHeaderTexto}
+                      onChange={(e) =>
+                        setVisualForm((prev) => ({
+                          ...prev,
+                          corHeaderTexto: e.target.value,
+                        }))
+                      }
+                      className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between rounded-xl border border-gray-200 p-3 text-xs font-bold text-gray-700">
+                    <span>Header: Destaque / Hover</span>
+                    <input
+                      type="color"
+                      value={visualForm.corHeaderDestaque}
+                      onChange={(e) =>
+                        setVisualForm((prev) => ({
+                          ...prev,
+                          corHeaderDestaque: e.target.value,
+                        }))
+                      }
+                      className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between rounded-xl border border-gray-200 p-3 text-xs font-bold text-gray-700">
+                    <span>Hero: Título / Destaque</span>
+                    <input
+                      type="color"
+                      value={visualForm.corHeroTexto}
+                      onChange={(e) =>
+                        setVisualForm((prev) => ({
+                          ...prev,
+                          corHeroTexto: e.target.value,
+                        }))
+                      }
+                      className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between rounded-xl border border-gray-200 p-3 text-xs font-bold text-gray-700">
+                    <span>Footer: Títulos</span>
+                    <input
+                      type="color"
+                      value={visualForm.corFooterTitulo}
+                      onChange={(e) =>
+                        setVisualForm((prev) => ({
+                          ...prev,
+                          corFooterTitulo: e.target.value,
+                        }))
+                      }
+                      className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between rounded-xl border border-gray-200 p-3 text-xs font-bold text-gray-700">
+                    <span>Footer: Textos e Links</span>
+                    <input
+                      type="color"
+                      value={visualForm.corFooterTexto}
+                      onChange={(e) =>
+                        setVisualForm((prev) => ({
+                          ...prev,
+                          corFooterTexto: e.target.value,
+                        }))
+                      }
+                      className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between rounded-xl border border-gray-200 p-3 text-xs font-bold text-gray-700">
+                    <span>Footer: Destaque</span>
+                    <input
+                      type="color"
+                      value={visualForm.corFooterDestaque}
+                      onChange={(e) =>
+                        setVisualForm((prev) => ({
+                          ...prev,
+                          corFooterDestaque: e.target.value,
+                        }))
+                      }
+                      className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent"
+                    />
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={salvandoCores}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#b22222] px-6 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#8b1a1a] disabled:opacity-50"
+                >
+                  <Palette className="h-4 w-4" />
+                  {salvandoCores ? "Salvando cores..." : "Salvar Cores"}
+                </button>
+              </form>
 
               {mensagemFundo && (
                 <p

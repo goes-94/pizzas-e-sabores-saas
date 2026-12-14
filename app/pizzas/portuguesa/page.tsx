@@ -25,6 +25,16 @@ interface ConfigLojaProduto {
   youtubeUrl: string;
 }
 
+interface ConfigVisualProduto {
+  fundoUrl: string;
+  corHeaderTexto: string;
+  corHeaderDestaque: string;
+  corHeroTexto: string;
+  corFooterTitulo: string;
+  corFooterTexto: string;
+  corFooterDestaque: string;
+}
+
 const FUNDO_BOKEH_PADRAO = "/img/fundo-bokeh-claro.jpg";
 
 const CONFIG_PADRAO: ConfigLojaProduto = {
@@ -36,6 +46,16 @@ const CONFIG_PADRAO: ConfigLojaProduto = {
   facebookUrl: "#",
   instagramUrl: "https://www.instagram.com/_tech.lion/",
   youtubeUrl: "#",
+};
+
+const VISUAL_PADRAO: ConfigVisualProduto = {
+  fundoUrl: FUNDO_BOKEH_PADRAO,
+  corHeaderTexto: "#b22222",
+  corHeaderDestaque: "#ffd75e",
+  corHeroTexto: "#b22222",
+  corFooterTitulo: "#600909",
+  corFooterTexto: "#000000",
+  corFooterDestaque: "#ffd75e",
 };
 
 const SLUG_PIZZA = "portuguesa";
@@ -92,7 +112,8 @@ export default function PortuguesaPage() {
   const { adicionarItem, totalItens } = useCart();
   const [empresaAtiva, setEmpresaAtiva] = useState<string>(EMPRESA_PADRAO);
   const [configLoja, setConfigLoja] = useState<ConfigLojaProduto>(CONFIG_PADRAO);
-  const [fundoLojaUrl, setFundoLojaUrl] = useState<string>(FUNDO_BOKEH_PADRAO);
+  const [configVisual, setConfigVisual] =
+    useState<ConfigVisualProduto>(VISUAL_PADRAO);
   const [mapaPersonalizacoes, setMapaPersonalizacoes] =
     useState<MapaPersonalizacoes>({});
   const [adicionado, setAdicionado] = useState(false);
@@ -103,14 +124,14 @@ export default function PortuguesaPage() {
 
     if (empresaResolvida === EMPRESA_PADRAO) {
       setConfigLoja(CONFIG_PADRAO);
-      setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+      setConfigVisual(VISUAL_PADRAO);
       setMapaPersonalizacoes({});
       return;
     }
 
     let ativo = true;
     setConfigLoja(CONFIG_PADRAO);
-    setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+    setConfigVisual(VISUAL_PADRAO);
 
     const unsubscribeProdutos = ouvirPersonalizacoesEmpresa(
       empresaResolvida,
@@ -133,7 +154,7 @@ export default function PortuguesaPage() {
 
         if (!snap.exists()) {
           setConfigLoja(CONFIG_PADRAO);
-          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+          setConfigVisual(VISUAL_PADRAO);
           return;
         }
 
@@ -173,7 +194,23 @@ export default function PortuguesaPage() {
             CONFIG_PADRAO.youtubeUrl,
         });
 
-        setFundoLojaUrl(fundoSalvo || FUNDO_BOKEH_PADRAO);
+        setConfigVisual({
+          fundoUrl: fundoSalvo || FUNDO_BOKEH_PADRAO,
+          corHeaderTexto:
+            textoLimpo(visualObj.corHeaderTexto) || VISUAL_PADRAO.corHeaderTexto,
+          corHeaderDestaque:
+            textoLimpo(visualObj.corHeaderDestaque) ||
+            VISUAL_PADRAO.corHeaderDestaque,
+          corHeroTexto:
+            textoLimpo(visualObj.corHeroTexto) || VISUAL_PADRAO.corHeroTexto,
+          corFooterTitulo:
+            textoLimpo(visualObj.corFooterTitulo) || VISUAL_PADRAO.corFooterTitulo,
+          corFooterTexto:
+            textoLimpo(visualObj.corFooterTexto) || VISUAL_PADRAO.corFooterTexto,
+          corFooterDestaque:
+            textoLimpo(visualObj.corFooterDestaque) ||
+            VISUAL_PADRAO.corFooterDestaque,
+        });
       } catch (err) {
         console.error(
           "Erro ao carregar configurações da empresa na Pizza Portuguesa:",
@@ -181,7 +218,7 @@ export default function PortuguesaPage() {
         );
         if (ativo) {
           setConfigLoja(CONFIG_PADRAO);
-          setFundoLojaUrl(FUNDO_BOKEH_PADRAO);
+          setConfigVisual(VISUAL_PADRAO);
         }
       }
     }
@@ -233,6 +270,9 @@ export default function PortuguesaPage() {
   const whatsappFlutuanteHref = `https://wa.me/${configLoja.whatsapp}`;
   const whatsappPedidoHref = `https://wa.me/${configLoja.whatsapp}?text=${mensagemWhatsApp}`;
 
+  const linkMenuClass =
+    "font-semibold no-underline transition-opacity duration-300 hover:opacity-80";
+
   function handleAdicionarCarrinho() {
     adicionarItem({ nome: nomePizza, preco: precoPizza });
     setAdicionado(true);
@@ -242,11 +282,14 @@ export default function PortuguesaPage() {
   return (
     <div
       className="min-h-screen overflow-x-hidden bg-cover bg-center bg-fixed font-sans leading-relaxed text-[#2c2c2c]"
-      style={{ backgroundImage: `url('${fundoLojaUrl}')` }}
+      style={{ backgroundImage: `url('${configVisual.fundoUrl}')` }}
     >
       {/* Header */}
       <header className="flex flex-col items-center justify-between gap-4 px-6 py-5 md:flex-row md:px-10">
-        <h2 className="font-display text-4xl uppercase tracking-[2px] leading-none text-[#b22222] md:text-[3.5rem]">
+        <h2
+          className="font-display text-4xl uppercase tracking-[2px] leading-none md:text-[3.5rem]"
+          style={{ color: configVisual.corHeaderTexto }}
+        >
           {configLoja.nomeLoja}
         </h2>
 
@@ -255,7 +298,8 @@ export default function PortuguesaPage() {
             <li>
               <Link
                 href={`/${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className={linkMenuClass}
+                style={{ color: configVisual.corHeaderTexto }}
               >
                 Home
               </Link>
@@ -263,7 +307,8 @@ export default function PortuguesaPage() {
             <li>
               <Link
                 href={`/bebidas${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className={linkMenuClass}
+                style={{ color: configVisual.corHeaderTexto }}
               >
                 Bebidas
               </Link>
@@ -271,7 +316,8 @@ export default function PortuguesaPage() {
             <li>
               <Link
                 href={`/carrinho${queryEmpresa}`}
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className={linkMenuClass}
+                style={{ color: configVisual.corHeaderTexto }}
               >
                 Carrinho{totalItens > 0 ? ` (${totalItens})` : ""}
               </Link>
@@ -279,7 +325,8 @@ export default function PortuguesaPage() {
             <li>
               <Link
                 href="/login"
-                className="font-semibold text-[#b22222] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className={linkMenuClass}
+                style={{ color: configVisual.corHeaderDestaque }}
               >
                 Painel
               </Link>
@@ -329,7 +376,10 @@ export default function PortuguesaPage() {
 
             {/* Bloco de detalhes */}
             <div className="details-block w-full min-w-0 flex-1 break-words">
-              <h1 className="product-title mb-3 break-words font-display text-4xl uppercase tracking-wide text-[#b22222] md:text-[2.8rem]">
+              <h1
+                className="product-title mb-3 break-words font-display text-4xl uppercase tracking-wide md:text-[2.8rem]"
+                style={{ color: configVisual.corHeroTexto }}
+              >
                 {nomePizza}
               </h1>
 
@@ -362,7 +412,10 @@ export default function PortuguesaPage() {
                 </button>
               </div>
 
-              <h2 className="specs-title mt-5 mb-2.5 font-display text-2xl uppercase text-[#b22222]">
+              <h2
+                className="specs-title mt-5 mb-2.5 font-display text-2xl uppercase"
+                style={{ color: configVisual.corHeroTexto }}
+              >
                 Especificações Técnicas
               </h2>
               <ul className="specs-list mb-6 list-none space-y-2 break-words p-0">
@@ -376,7 +429,10 @@ export default function PortuguesaPage() {
                 ))}
               </ul>
 
-              <h2 className="description-title mt-5 mb-2.5 break-words font-display text-2xl uppercase text-[#b22222]">
+              <h2
+                className="description-title mt-5 mb-2.5 break-words font-display text-2xl uppercase"
+                style={{ color: configVisual.corHeroTexto }}
+              >
                 {tituloSecaoLonga}
               </h2>
               <p className="full-description mb-6 break-words text-sm text-[#444444] sm:text-base">
@@ -398,47 +454,59 @@ export default function PortuguesaPage() {
       </section>
 
       {/* Footer */}
-      <footer className="main-footer mt-[60px] px-5 py-10 text-black">
+      <footer
+        className="main-footer mt-[60px] px-5 py-10"
+        style={{ color: configVisual.corFooterTexto }}
+      >
         <div className="container footer-grid mx-auto flex w-full max-w-[1200px] flex-col flex-wrap items-center justify-between gap-10 text-center md:flex-row md:items-start md:text-left">
           <div className="footer-column company-info min-w-[250px] flex-1">
-            <h3 className="footer-logo mb-3.5 text-lg font-bold uppercase text-[#600909]">
+            <h3
+              className="footer-logo mb-3.5 text-lg font-bold uppercase"
+              style={{ color: configVisual.corFooterTitulo }}
+            >
               {configLoja.nomeLoja}
             </h3>
-            <p className="company-slogan mb-2 text-[0.95rem] text-black">
+            <p className="company-slogan mb-2 text-[0.95rem]">
               {configLoja.slogan}
             </p>
           </div>
 
           <div className="footer-column contact-info min-w-[250px] flex-1">
-            <h4 className="column-title mb-3.5 text-base font-bold text-[#600909]">
+            <h4
+              className="column-title mb-3.5 text-base font-bold"
+              style={{ color: configVisual.corFooterTitulo }}
+            >
               FALE CONOSCO
             </h4>
             <ul className="m-0 list-none space-y-2 p-0">
-              <li className="text-[0.95rem] text-black">
+              <li className="text-[0.95rem]">
                 <i className="icon-email mr-1.5 not-italic">📧</i> Email:{" "}
                 <a
                   href={`mailto:${configLoja.email}`}
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
+                  className="no-underline transition-opacity hover:opacity-80"
+                  style={{ color: configVisual.corFooterDestaque }}
                 >
                   {configLoja.email}
                 </a>
               </li>
-              <li className="text-[0.95rem] text-black">
+              <li className="text-[0.95rem]">
                 <i className="icon-phone mr-1.5 not-italic">📞</i> Telefone:{" "}
                 <a
                   href={`tel:+${configLoja.whatsapp}`}
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
+                  className="no-underline transition-opacity hover:opacity-80"
+                  style={{ color: configVisual.corFooterDestaque }}
                 >
                   {configLoja.telefone}
                 </a>
               </li>
-              <li className="text-[0.95rem] text-black">
+              <li className="text-[0.95rem]">
                 <i className="icon-whatsapp mr-1.5 not-italic">📱</i> WhatsApp:{" "}
                 <a
                   href={whatsappFlutuanteHref}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[#5f2020] no-underline transition-colors hover:text-[#ff0000]"
+                  className="no-underline transition-opacity hover:opacity-80"
+                  style={{ color: configVisual.corFooterDestaque }}
                 >
                   {configLoja.telefone}
                 </a>
@@ -447,7 +515,10 @@ export default function PortuguesaPage() {
           </div>
 
           <div className="footer-column social-media min-w-[250px] flex-1">
-            <h4 className="column-title mb-3.5 text-base font-bold text-[#600909]">
+            <h4
+              className="column-title mb-3.5 text-base font-bold"
+              style={{ color: configVisual.corFooterTitulo }}
+            >
               SIGA-NOS
             </h4>
             <div className="social-icons flex justify-center gap-[15px] md:justify-start">
@@ -455,7 +526,8 @@ export default function PortuguesaPage() {
                 href={configLoja.facebookUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="social-icon font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className="social-icon font-bold no-underline transition-opacity duration-300 hover:opacity-80"
+                style={{ color: configVisual.corFooterTexto }}
               >
                 <i className="icon-facebook not-italic">FB</i>
               </a>
@@ -463,7 +535,8 @@ export default function PortuguesaPage() {
                 href={configLoja.instagramUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="social-icon font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className="social-icon font-bold no-underline transition-opacity duration-300 hover:opacity-80"
+                style={{ color: configVisual.corFooterTexto }}
               >
                 <i className="icon-instagram not-italic">IG</i>
               </a>
@@ -471,7 +544,8 @@ export default function PortuguesaPage() {
                 href={configLoja.youtubeUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="social-icon font-bold text-[#631d1d] no-underline transition-colors duration-300 hover:text-[#ffd75e]"
+                className="social-icon font-bold no-underline transition-opacity duration-300 hover:opacity-80"
+                style={{ color: configVisual.corFooterTexto }}
               >
                 <i className="icon-youtube not-italic">YT</i>
               </a>
